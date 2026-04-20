@@ -4,7 +4,7 @@
 
 在 Obsidian 中无缝嵌入终端，让你在熟悉的笔记环境中直接使用 **Claude Code、Codex、OpenCode、Kimi Code、Qoder** 等主流 AI CLI 编程工具，实现 AI 编程与知识管理的完美融合。
 
-<video src="resources/demo_video.mp4" controls autoplay loop muted width="100%"></video>
+![Demo](resources/demo_video.gif)
 
 ## 核心特性
 
@@ -12,7 +12,7 @@
 - **完全兼容**：终端支持任意命令行工具，无需特别配置
 - **即开即用**：直接运行你熟悉的 AI CLI 应用（Claude Code / Codex / OpenCode / Kimi Code / Qoder 等）
 - **原汁原味**：100% 还原终端体验，快捷键、交互习惯完全不变
-- **多标签页**：同时开启多个 AI 会话，并行处理不同任务
+- **多标签页 & 多窗口**：无限制开启多个终端标签和窗口，在同一仓库中同时运行多个 AI 会话。配合 [cc_start](https://github.com/wandanan/cc_start.git) 使用更舒适（支持在不同终端中同时使用不同模型）
 
 ### ✨ AI 流式文字渐显动效
 当 AI 生成或修改笔记内容时，插件自动播放优雅的渐显动画，让你实时感知内容变更：

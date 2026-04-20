@@ -4,7 +4,7 @@
 
 Seamlessly embed a terminal in Obsidian, allowing you to use mainstream AI CLI programming tools like **Claude Code, Codex, OpenCode, Kimi Code, Qoder** directly in your familiar note-taking environment. Achieve the perfect fusion of AI programming and knowledge management.
 
-<video src="resources/demo_video.mp4" controls autoplay loop muted width="100%"></video>
+![Demo](resources/demo_video.gif)
 
 ## Core Features
 
@@ -12,7 +12,7 @@ Seamlessly embed a terminal in Obsidian, allowing you to use mainstream AI CLI p
 - **Fully Compatible**: Terminal supports any command-line tool, no special configuration needed
 - **Ready to Use**: Run your familiar AI CLI apps directly (Claude Code / Codex / OpenCode / Kimi Code / Qoder, etc.)
 - **Authentic Experience**: 100% restored terminal experience, shortcuts and interaction habits remain unchanged
-- **Multi-tab**: Open multiple AI sessions simultaneously, handle different tasks in parallel
+- **Multi-tab & Multi-window**: Unlimited terminal tabs and windows, run multiple AI sessions simultaneously in the same repository. Works seamlessly with [cc_start](https://github.com/wandanan/cc_start.git) (supports using different models in different terminals at the same time)
 
 ### ✨ AI Streaming Text Animation Effects
 When AI generates or modifies note content, the plugin automatically plays elegant fade-in animations, allowing you to perceive content changes in real-time:
