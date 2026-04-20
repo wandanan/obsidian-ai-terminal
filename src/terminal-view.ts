@@ -99,15 +99,71 @@ export class TerminalView extends ItemView {
       e.stopPropagation();
       const tab = this.getActiveTab();
       if (!tab || !e.dataTransfer) return;
-      const files = e.dataTransfer.files;
-      if (!files || files.length === 0) return;
+
       const paths: string[] = [];
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i] as File & { path?: string };
-        if (file.path) {
-          paths.push(file.path);
+
+      // Try multiple sources for file paths
+      // 1. Try dataTransfer files (Electron may have path property)
+      const files = e.dataTransfer.files;
+      if (files && files.length > 0) {
+        for (let i = 0; i < files.length; i++) {
+          const file = files[i] as File & { path?: string; readonly path?: string };
+          // Electron File object has path property
+          const filePath = (file as unknown as Record<string, string>).path || file.path;
+          if (filePath) {
+            paths.push(filePath);
+          }
         }
       }
+
+      // 2. Try text/uri-list format
+      if (paths.length === 0) {
+        const uriList = e.dataTransfer.getData("text/uri-list");
+        if (uriList) {
+          const uris = uriList.split("\n").filter(line => line && !line.startsWith("#"));
+          for (const uri of uris) {
+            // Convert file:// URL to path
+            if (uri.startsWith("file:///")) {
+              const decoded = decodeURIComponent(uri.slice(8));
+              paths.push(decoded);
+            } else if (uri.startsWith("file://localhost/")) {
+              const decoded = decodeURIComponent(uri.slice(17));
+              paths.push(decoded);
+            }
+          }
+        }
+      }
+
+      // 3. Try text/plain format (may contain paths)
+      if (paths.length === 0) {
+        const plainText = e.dataTransfer.getData("text/plain");
+        if (plainText) {
+          // Check if it looks like a file path
+          const lines = plainText.split("\n").map(l => l.trim()).filter(l => l);
+          for (const line of lines) {
+            if (/^[a-zA-Z]:[/\\]/.test(line) || /^[/\\]/.test(line) || line.includes("/") || line.includes("\\")) {
+              paths.push(line);
+            }
+          }
+        }
+      }
+
+      // 4. Try items (for Obsidian internal drags)
+      if (paths.length === 0 && e.dataTransfer.items) {
+        for (let i = 0; i < e.dataTransfer.items.length; i++) {
+          const item = e.dataTransfer.items[i];
+          if (item.kind === "string") {
+            item.getAsString((str) => {
+              if (str) {
+                // Obsidian may provide file path as string
+                tab.session.write(str + " ");
+              }
+            });
+            return; // async handling
+          }
+        }
+      }
+
       if (paths.length > 0) {
         tab.session.write(paths.join(" "));
       }
@@ -230,6 +286,7 @@ export class TerminalView extends ItemView {
 
       // Copy: Ctrl+C with selection → copy to clipboard
       // Paste: Ctrl+V or right-click → paste from clipboard (once)
+      let pasteLock = false;
       xterm.attachCustomKeyEventHandler((event: KeyboardEvent) => {
         if (event.type === "keydown") {
           // Ctrl+C copy
@@ -239,14 +296,28 @@ export class TerminalView extends ItemView {
           }
           // Ctrl+V paste — read clipboard ourselves, write once
           if (event.ctrlKey && event.key === "v" && !event.shiftKey) {
+            if (pasteLock) return false;
+            pasteLock = true;
             navigator.clipboard.readText().then((text) => {
               if (text) session.write(text);
-            });
-            return false; // prevent xterm's own paste to avoid double-write
+              setTimeout(() => { pasteLock = false; }, 300);
+            }).catch(() => { pasteLock = false; });
+            return false;
           }
         }
         return true;
       });
+
+      // Also block xterm's native paste event to prevent double paste
+      xterm.element?.addEventListener("paste", (e: ClipboardEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (pasteLock) return;
+        pasteLock = true;
+        const text = e.clipboardData?.getData("text");
+        if (text) session.write(text);
+        setTimeout(() => { pasteLock = false; }, 300);
+      }, true);
 
       // Right-click paste from clipboard
       containerEl.addEventListener("contextmenu", (e: MouseEvent) => {
@@ -495,13 +566,38 @@ export class TerminalView extends ItemView {
       })
     );
 
+    let restartPasteLock = false;
     xterm.attachCustomKeyEventHandler((event: KeyboardEvent) => {
-      if (event.ctrlKey && event.key === "c" && xterm.hasSelection()) {
-        navigator.clipboard.writeText(xterm.getSelection());
-        return false;
+      if (event.type === "keydown") {
+        // Ctrl+C copy
+        if (event.ctrlKey && event.key === "c" && !event.shiftKey && xterm.hasSelection()) {
+          navigator.clipboard.writeText(xterm.getSelection());
+          return false;
+        }
+        // Ctrl+V paste
+        if (event.ctrlKey && event.key === "v" && !event.shiftKey) {
+          if (restartPasteLock) return false;
+          restartPasteLock = true;
+          navigator.clipboard.readText().then((text) => {
+            if (text) session.write(text);
+            setTimeout(() => { restartPasteLock = false; }, 300);
+          }).catch(() => { restartPasteLock = false; });
+          return false;
+        }
       }
       return true;
     });
+
+    // Also block xterm's native paste event to prevent double paste
+    xterm.element?.addEventListener("paste", (e: ClipboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (restartPasteLock) return;
+      restartPasteLock = true;
+      const text = e.clipboardData?.getData("text");
+      if (text) session.write(text);
+      setTimeout(() => { restartPasteLock = false; }, 300);
+    }, true);
 
     tab.resizeObserver = new ResizeObserver(() => {
       if (this.activeTabId === tab.id) {
