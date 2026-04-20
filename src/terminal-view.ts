@@ -322,8 +322,15 @@ export class TerminalView extends ItemView {
       // Right-click paste from clipboard
       containerEl.addEventListener("contextmenu", (e: MouseEvent) => {
         e.preventDefault();
+        e.stopPropagation();
+        // Ensure terminal is focused before pasting
+        xterm.focus();
         navigator.clipboard.readText().then((text) => {
-          if (text) session.write(text);
+          if (text) {
+            session.write(text);
+          }
+        }).catch((err) => {
+          console.error("[terminal-view] clipboard read failed:", err);
         });
       });
 
@@ -598,6 +605,20 @@ export class TerminalView extends ItemView {
       if (text) session.write(text);
       setTimeout(() => { restartPasteLock = false; }, 300);
     }, true);
+
+    // Right-click paste from clipboard
+    tab.containerEl.addEventListener("contextmenu", (e: MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      xterm.focus();
+      navigator.clipboard.readText().then((text) => {
+        if (text) {
+          session.write(text);
+        }
+      }).catch((err) => {
+        console.error("[terminal-view] clipboard read failed:", err);
+      });
+    });
 
     tab.resizeObserver = new ResizeObserver(() => {
       if (this.activeTabId === tab.id) {
