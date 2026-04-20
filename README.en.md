@@ -4,9 +4,7 @@
 
 Seamlessly embed a terminal in Obsidian, allowing you to use mainstream AI CLI programming tools like **Claude Code, Codex, OpenCode, Kimi Code, Qoder** directly in your familiar note-taking environment. Achieve the perfect fusion of AI programming and knowledge management.
 
-https://github.com/user-attachments/assets/demo-video-placeholder
-
-<!-- Demo Video: resources/demo_video.mp4 -->
+<video src="resources/demo_video.mp4" controls autoplay loop muted width="100%"></video>
 
 ## Core Features
 

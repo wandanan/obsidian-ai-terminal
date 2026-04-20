@@ -4,9 +4,7 @@
 
 在 Obsidian 中无缝嵌入终端，让你在熟悉的笔记环境中直接使用 **Claude Code、Codex、OpenCode、Kimi Code、Qoder** 等主流 AI CLI 编程工具，实现 AI 编程与知识管理的完美融合。
 
-https://github.com/user-attachments/assets/demo-video-placeholder
-
-<!-- 演示视频：resources/demo_video.mp4 -->
+<video src="resources/demo_video.mp4" controls autoplay loop muted width="100%"></video>
 
 ## 核心特性
 
