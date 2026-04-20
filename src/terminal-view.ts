@@ -1,0 +1,527 @@
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import { FileSystemAdapter, ItemView, Notice, WorkspaceLeaf } from "obsidian";
+import { basename } from "node:path";
+import { buildSpawnConfig } from "./platform";
+import { projectDirOf } from "./main";
+import { DirSuggestModal } from "./dir-suggest-modal";
+import { TerminalSession } from "./terminal-session";
+
+export const TERMINAL_VIEW_TYPE = "obsidian-ai-terminal";
+
+interface TerminalTab {
+  id: string;
+  cwd: string;
+  session: TerminalSession;
+  xterm: Terminal;
+  fitAddon: FitAddon;
+  containerEl: HTMLDivElement;
+  disposables: { dispose(): void }[];
+  resizeObserver: ResizeObserver;
+  tabBtnEl: HTMLDivElement;
+  closeBtnEl: HTMLButtonElement;
+}
+
+export class TerminalView extends ItemView {
+  private tabs: TerminalTab[] = [];
+  private activeTabId: string | null = null;
+  private tabCounter = 0;
+  private tabBarEl: HTMLDivElement | null = null;
+  private surfaceEl: HTMLDivElement | null = null;
+  private statusEl: HTMLDivElement | null = null;
+  private warningEl: HTMLDivElement | null = null;
+  private cwdButtonEl: HTMLButtonElement | null = null;
+  private pluginDir: string;
+  private vaultRoot = "";
+  private initialCwd = "";
+
+  constructor(leaf: WorkspaceLeaf, pluginDir: string, initialCwd: string) {
+    super(leaf);
+    this.pluginDir = pluginDir;
+    this.initialCwd = initialCwd;
+  }
+
+  getViewType(): string {
+    return TERMINAL_VIEW_TYPE;
+  }
+
+  getDisplayText(): string {
+    return "Terminal";
+  }
+
+  getIcon(): string {
+    return "terminal-square";
+  }
+
+  async onOpen(): Promise<void> {
+    this.contentEl.empty();
+    this.contentEl.addClass("ai-terminal-view");
+
+    const adapter = this.app.vault.adapter;
+    if (adapter instanceof FileSystemAdapter) {
+      this.vaultRoot = adapter.getBasePath();
+    }
+
+    // Tab bar: [tab1] [tab2] ... [+] [workspace]
+    this.tabBarEl = this.contentEl.createDiv({ cls: "ai-terminal-tabbar" });
+
+    // "+" button in tab bar
+    const newTabBtn = this.tabBarEl.createEl("button", {
+      cls: "ai-terminal-newtab-btn",
+      text: "+",
+    });
+    newTabBtn.title = "New terminal";
+    newTabBtn.addEventListener("click", () => {
+      this.addTerminal(this.getCurrentFileDir());
+    });
+
+    // Workspace picker button
+    this.cwdButtonEl = this.tabBarEl.createEl("button", {
+      cls: "ai-terminal-cwd-btn",
+      text: "workspace",
+    });
+    this.cwdButtonEl.title = this.vaultRoot;
+    this.cwdButtonEl.addEventListener("click", () => {
+      this.openDirPicker();
+    });
+
+    this.warningEl = this.contentEl.createDiv({ cls: "ai-terminal-warning" });
+    this.surfaceEl = this.contentEl.createDiv({ cls: "ai-terminal-surface" });
+    this.statusEl = this.contentEl.createDiv({ cls: "ai-terminal-status" });
+
+    // Drag-and-drop: accept file drops to paste file paths into active terminal
+    this.surfaceEl.addEventListener("dragover", (e: DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    this.surfaceEl.addEventListener("drop", (e: DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const tab = this.getActiveTab();
+      if (!tab || !e.dataTransfer) return;
+      const files = e.dataTransfer.files;
+      if (!files || files.length === 0) return;
+      const paths: string[] = [];
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i] as File & { path?: string };
+        if (file.path) {
+          paths.push(file.path);
+        }
+      }
+      if (paths.length > 0) {
+        tab.session.write(paths.join(" "));
+      }
+    });
+
+    // ResizeObserver on surface — refit active tab
+    const ro = new ResizeObserver(() => {
+      const tab = this.getActiveTab();
+      if (tab) {
+        tab.fitAddon.fit();
+        const d = tab.fitAddon.proposeDimensions();
+        if (d) {
+          tab.session.resize(d.cols, d.rows);
+        }
+      }
+    });
+    ro.observe(this.surfaceEl);
+
+    // Wait for layout
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          resolve();
+        });
+      });
+    });
+
+    // Open the first terminal using cwd captured before view took focus
+    this.addTerminal(this.initialCwd || this.getCurrentFileDir());
+  }
+
+  async onClose(): Promise<void> {
+    for (const tab of this.tabs) {
+      this.disposeTab(tab);
+    }
+    this.tabs = [];
+    this.activeTabId = null;
+  }
+
+  private getActiveTab(): TerminalTab | undefined {
+    return this.tabs.find((t) => t.id === this.activeTabId);
+  }
+
+  /** Detect the first-level project directory of the currently active file. */
+  private getCurrentFileDir(): string {
+    return projectDirOf(this.vaultRoot, this.app.workspace.getActiveFile());
+  }
+
+  private async addTerminal(cwd: string): Promise<void> {
+    if (!this.surfaceEl || !this.statusEl || !this.warningEl || !this.tabBarEl) {
+      return;
+    }
+
+    const id = `tab-${++this.tabCounter}`;
+    const tabCwd = cwd || this.vaultRoot;
+
+    try {
+      // Container for this tab's xterm
+      const containerEl = this.surfaceEl.createDiv({ cls: "ai-terminal-tab-container" });
+      containerEl.style.display = "none";
+
+      const spawnConfig = buildSpawnConfig(tabCwd);
+
+      const xterm = new Terminal({
+        cursorBlink: true,
+        rightClickSelectsWord: false,
+        fontFamily: "Consolas, 'Courier New', monospace",
+        fontSize: 13,
+        scrollback: 5000,
+        theme: {
+          background: "#1e1e1e",
+          foreground: "#d4d4d4",
+          cursor: "#d4d4d4",
+          selectionBackground: "#264f78",
+          black: "#000000",
+          red: "#cd3131",
+          green: "#0dbc79",
+          yellow: "#e5e510",
+          blue: "#2472c8",
+          magenta: "#bc3fbc",
+          cyan: "#11a8cd",
+          white: "#e5e5e5",
+          brightBlack: "#666666",
+          brightRed: "#f14c4c",
+          brightGreen: "#23d18b",
+          brightYellow: "#f5f543",
+          brightBlue: "#3b8eea",
+          brightMagenta: "#d670d6",
+          brightCyan: "#29b8db",
+          brightWhite: "#ffffff",
+        },
+      });
+
+      const fitAddon = new FitAddon();
+      xterm.loadAddon(fitAddon);
+      xterm.open(containerEl);
+
+      const dims = fitAddon.proposeDimensions();
+      const cols = dims?.cols ?? 80;
+      const rows = dims?.rows ?? 24;
+
+      const session = new TerminalSession(this.pluginDir, spawnConfig, cols, rows);
+
+      const disposables: { dispose(): void }[] = [];
+
+      disposables.push(
+        xterm.onData((data) => { session.write(data); })
+      );
+      disposables.push(
+        session.onData((data) => { xterm.write(data); })
+      );
+      disposables.push(
+        session.onExit((message) => {
+          if (this.activeTabId === id) {
+            this.statusEl?.setText(message);
+          }
+          xterm.writeln(`\r\n${message}`);
+        })
+      );
+
+      // Copy: Ctrl+C with selection → copy to clipboard
+      // Paste: Ctrl+V or right-click → paste from clipboard (once)
+      xterm.attachCustomKeyEventHandler((event: KeyboardEvent) => {
+        if (event.type === "keydown") {
+          // Ctrl+C copy
+          if (event.ctrlKey && event.key === "c" && !event.shiftKey && xterm.hasSelection()) {
+            navigator.clipboard.writeText(xterm.getSelection());
+            return false;
+          }
+          // Ctrl+V paste — read clipboard ourselves, write once
+          if (event.ctrlKey && event.key === "v" && !event.shiftKey) {
+            navigator.clipboard.readText().then((text) => {
+              if (text) session.write(text);
+            });
+            return false; // prevent xterm's own paste to avoid double-write
+          }
+        }
+        return true;
+      });
+
+      // Right-click paste from clipboard
+      containerEl.addEventListener("contextmenu", (e: MouseEvent) => {
+        e.preventDefault();
+        navigator.clipboard.readText().then((text) => {
+          if (text) session.write(text);
+        });
+      });
+
+      // Per-tab resize observer
+      const resizeObserver = new ResizeObserver(() => {
+        if (this.activeTabId === id) {
+          fitAddon.fit();
+          const d = fitAddon.proposeDimensions();
+          if (d) {
+            session.resize(d.cols, d.rows);
+          }
+        }
+      });
+      resizeObserver.observe(containerEl);
+
+      // Tab button in tab bar (insert before "+" button)
+      const tabBtnEl = this.tabBarEl.createDiv({ cls: "terminal-tab-btn", attr: { "data-tab-id": id } });
+      const tabLabel = tabBtnEl.createSpan({ text: basename(tabCwd) });
+      tabLabel.title = tabCwd;
+      const closeBtnEl = tabBtnEl.createEl("button", {
+        cls: "terminal-tab-close",
+        attr: { type: "button" },
+      });
+      closeBtnEl.textContent = "\u00d7";
+      closeBtnEl.title = "Close terminal";
+      closeBtnEl.addEventListener("click", (e: MouseEvent) => {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        this.closeTab(id);
+      });
+      tabBtnEl.addEventListener("click", () => {
+        this.switchToTab(id);
+      });
+
+      // Insert tab button before the "+" button
+      const plusBtn = this.tabBarEl.querySelector(".ai-terminal-newtab-btn");
+      if (plusBtn) {
+        this.tabBarEl.insertBefore(tabBtnEl, plusBtn);
+      } else {
+        this.tabBarEl.appendChild(tabBtnEl);
+      }
+
+      const tab: TerminalTab = {
+        id,
+        cwd: tabCwd,
+        session,
+        xterm,
+        fitAddon,
+        containerEl,
+        disposables,
+        resizeObserver,
+        tabBtnEl,
+        closeBtnEl,
+      };
+
+      this.tabs.push(tab);
+
+      // Switch to the new tab
+      this.switchToTab(id);
+
+      // Delayed refit
+      setTimeout(() => {
+        if (this.activeTabId === id) {
+          fitAddon.fit();
+          const d = fitAddon.proposeDimensions();
+          if (d) {
+            session.resize(d.cols, d.rows);
+          }
+        }
+      }, 200);
+
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.warningEl?.setText(message);
+      this.statusEl?.setText("terminal failed to start");
+      new Notice(`Embedded terminal failed: ${message}`);
+    }
+  }
+
+  private switchToTab(id: string): void {
+    // Hide all containers, deactivate all tab buttons
+    for (const tab of this.tabs) {
+      tab.containerEl.style.display = "none";
+      tab.tabBtnEl.removeClass("active");
+    }
+
+    const tab = this.tabs.find((t) => t.id === id);
+    if (!tab) return;
+
+    this.activeTabId = id;
+    tab.containerEl.style.display = "block";
+    tab.tabBtnEl.addClass("active");
+
+    // Fit and focus
+    tab.fitAddon.fit();
+    const d = tab.fitAddon.proposeDimensions();
+    if (d) {
+      tab.session.resize(d.cols, d.rows);
+    }
+    tab.xterm.focus();
+
+    // Update workspace button tooltip
+    if (this.cwdButtonEl) {
+      this.cwdButtonEl.title = tab.cwd;
+    }
+
+    // Update status
+    if (this.statusEl) {
+      this.statusEl.setText(`${basename(tab.cwd)}`);
+    }
+  }
+
+  private closeTab(id: string): void {
+    const idx = this.tabs.findIndex((t) => t.id === id);
+    if (idx === -1) return;
+
+    const tab = this.tabs[idx];
+    this.disposeTab(tab);
+    this.tabs.splice(idx, 1);
+
+    if (this.activeTabId === id) {
+      // Switch to the nearest tab, or create a fresh one
+      if (this.tabs.length > 0) {
+        const nextIdx = Math.min(idx, this.tabs.length - 1);
+        this.switchToTab(this.tabs[nextIdx].id);
+      } else {
+        this.activeTabId = null;
+        this.addTerminal(this.getCurrentFileDir());
+      }
+    }
+  }
+
+  private disposeTab(tab: TerminalTab): void {
+    tab.disposables.forEach((d) => d.dispose());
+    tab.resizeObserver.disconnect();
+    tab.session.dispose();
+    tab.fitAddon.dispose();
+    tab.xterm.dispose();
+    tab.containerEl.remove();
+    tab.tabBtnEl.remove();
+  }
+
+  private openDirPicker(): void {
+    const tab = this.getActiveTab();
+    const currentCwd = tab?.cwd || this.vaultRoot;
+
+    const modal = new DirSuggestModal(
+      this.app,
+      currentCwd,
+      this.vaultRoot,
+      (chosenPath: string) => {
+        if (tab) {
+          tab.cwd = chosenPath;
+          // Update tab label
+          const label = tab.tabBtnEl.querySelector("span:first-child");
+          if (label) {
+            label.textContent = basename(chosenPath);
+            label.title = chosenPath;
+          }
+          // Update workspace tooltip
+          if (this.cwdButtonEl) {
+            this.cwdButtonEl.title = chosenPath;
+          }
+          // Restart session in new cwd
+          this.restartTab(tab);
+        } else {
+          this.addTerminal(chosenPath);
+        }
+      }
+    );
+    modal.open();
+  }
+
+  private async restartTab(tab: TerminalTab): Promise<void> {
+    // Tear down session & xterm, keep the container & tab button
+    tab.disposables.forEach((d) => d.dispose());
+    tab.disposables.length = 0;
+    tab.resizeObserver.disconnect();
+    tab.session.dispose();
+    tab.fitAddon.dispose();
+    tab.xterm.dispose();
+    tab.containerEl.empty();
+
+    // Rebuild session & xterm in the same container
+    const spawnConfig = buildSpawnConfig(tab.cwd);
+
+    const xterm = new Terminal({
+      cursorBlink: true,
+      fontFamily: "Consolas, 'Courier New', monospace",
+      fontSize: 13,
+      scrollback: 5000,
+      theme: {
+        background: "#1e1e1e",
+        foreground: "#d4d4d4",
+        cursor: "#d4d4d4",
+        selectionBackground: "#264f78",
+        black: "#000000",
+        red: "#cd3131",
+        green: "#0dbc79",
+        yellow: "#e5e510",
+        blue: "#2472c8",
+        magenta: "#bc3fbc",
+        cyan: "#11a8cd",
+        white: "#e5e5e5",
+        brightBlack: "#666666",
+        brightRed: "#f14c4c",
+        brightGreen: "#23d18b",
+        brightYellow: "#f5f543",
+        brightBlue: "#3b8eea",
+        brightMagenta: "#d670d6",
+        brightCyan: "#29b8db",
+        brightWhite: "#ffffff",
+      },
+    });
+
+    const fitAddon = new FitAddon();
+    xterm.loadAddon(fitAddon);
+    xterm.open(tab.containerEl);
+    fitAddon.fit();
+    xterm.focus();
+
+    const dims = fitAddon.proposeDimensions();
+    const cols = dims?.cols ?? 80;
+    const rows = dims?.rows ?? 24;
+
+    const session = new TerminalSession(this.pluginDir, spawnConfig, cols, rows);
+
+    tab.xterm = xterm;
+    tab.fitAddon = fitAddon;
+    tab.session = session;
+
+    tab.disposables.push(xterm.onData((data) => { session.write(data); }));
+    tab.disposables.push(session.onData((data) => { xterm.write(data); }));
+    tab.disposables.push(
+      session.onExit((message) => {
+        if (this.activeTabId === tab.id) {
+          this.statusEl?.setText(message);
+        }
+        xterm.writeln(`\r\n${message}`);
+      })
+    );
+
+    xterm.attachCustomKeyEventHandler((event: KeyboardEvent) => {
+      if (event.ctrlKey && event.key === "c" && xterm.hasSelection()) {
+        navigator.clipboard.writeText(xterm.getSelection());
+        return false;
+      }
+      return true;
+    });
+
+    tab.resizeObserver = new ResizeObserver(() => {
+      if (this.activeTabId === tab.id) {
+        fitAddon.fit();
+        const d = fitAddon.proposeDimensions();
+        if (d) session.resize(d.cols, d.rows);
+      }
+    });
+    tab.resizeObserver.observe(tab.containerEl);
+
+    if (this.statusEl && this.activeTabId === tab.id) {
+      this.statusEl.setText(basename(tab.cwd));
+    }
+
+    setTimeout(() => {
+      if (this.activeTabId === tab.id) {
+        fitAddon.fit();
+        const d = fitAddon.proposeDimensions();
+        if (d) session.resize(d.cols, d.rows);
+      }
+    }, 200);
+  }
+}

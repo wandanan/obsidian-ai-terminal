@@ -1,0 +1,215 @@
+/* ===== Style 1: Sweep — 柔滑渐显（续写感，新建文件） ===== */
+@keyframes cm-sweep-in {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.cm-streaming-sweep {
+  animation-name: cm-sweep-in;
+  animation-duration: 0.5s;
+  animation-timing-function: cubic-bezier(0.2, 1, 0.3, 1);
+  animation-fill-mode: both;
+}
+
+/* ===== Style 2: Ink — 墨水浸润（润色感，小改动） ===== */
+@keyframes cm-ink-in {
+  0% {
+    opacity: 0;
+    filter: blur(6px);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0);
+  }
+}
+
+.cm-streaming-ink {
+  animation-name: cm-ink-in;
+  animation-duration: 0.7s;
+  animation-timing-function: ease;
+  animation-fill-mode: both;
+}
+
+/* ===== Style 3: Trace — 引导追踪（修改感，中改动） ===== */
+@keyframes cm-trace-in {
+  0% {
+    opacity: 0;
+    background-color: rgba(123, 97, 255, 0.4);
+  }
+  100% {
+    opacity: 1;
+    background-color: transparent;
+  }
+}
+
+.cm-streaming-trace {
+  animation-name: cm-trace-in;
+  animation-duration: 0.6s;
+  animation-timing-function: ease;
+  animation-fill-mode: both;
+}
+
+/* ===== Style 4: Flip — 优雅翻转（替换感，大改动） ===== */
+@keyframes cm-flip-in {
+  0% {
+    opacity: 0;
+    transform: rotateX(-70deg);
+  }
+  100% {
+    opacity: 1;
+    transform: rotateX(0);
+  }
+}
+
+.cm-streaming-flip {
+  animation-name: cm-flip-in;
+  animation-duration: 0.5s;
+  animation-timing-function: cubic-bezier(0.175, 0.885, 0.32, 1.2);
+  animation-fill-mode: both;
+  transform-origin: bottom;
+}
+
+/* ===== Terminal view ===== */
+.ai-terminal-view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 0;
+}
+
+/* ===== Tab bar ===== */
+.ai-terminal-tabbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 6px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  flex-shrink: 0;
+  background: var(--background-secondary);
+  overflow-x: auto;
+}
+
+.terminal-tab-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  font-size: 11px;
+  border-radius: 4px 4px 0 0;
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid transparent;
+  border-bottom: none;
+  white-space: nowrap;
+  max-width: 140px;
+  overflow: hidden;
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.terminal-tab-btn:hover {
+  background: var(--background-modifier-hover);
+}
+
+.terminal-tab-btn.active {
+  background: #1e1e1e;
+  border-color: var(--background-modifier-border);
+  color: var(--text-normal);
+}
+
+.terminal-tab-btn > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.terminal-tab-close {
+  background: none;
+  border: none;
+  font-size: 13px;
+  line-height: 1;
+  opacity: 0.4;
+  padding: 1px 4px;
+  flex-shrink: 0;
+  cursor: pointer;
+  color: inherit;
+  border-radius: 3px;
+}
+
+.terminal-tab-close:hover {
+  opacity: 1;
+  color: var(--text-error);
+  background: var(--background-modifier-hover);
+}
+
+.ai-terminal-newtab-btn {
+  font-size: 14px !important;
+  font-weight: bold;
+  padding: 0 6px !important;
+  line-height: 1;
+  border-radius: 4px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ai-terminal-newtab-btn:hover {
+  background: var(--background-modifier-hover) !important;
+}
+
+.ai-terminal-cwd-btn {
+  margin-left: auto;
+  font-size: 11px !important;
+  padding: 2px 8px !important;
+  background: var(--background-modifier-hover) !important;
+  border: 1px solid var(--background-modifier-border) !important;
+  border-radius: 4px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ai-terminal-cwd-btn:hover {
+  background: var(--background-modifier-border) !important;
+}
+
+/* ===== Content area ===== */
+.ai-terminal-warning {
+  font-size: 12px;
+  color: var(--text-error);
+  padding: 4px 8px;
+  flex-shrink: 0;
+  display: none;
+}
+
+.ai-terminal-warning:not(:empty) {
+  display: block;
+}
+
+.ai-terminal-surface {
+  flex: 1;
+  min-height: 0;
+  background: #1e1e1e;
+  overflow: hidden;
+  padding: 2px;
+}
+
+.ai-terminal-tab-container {
+  width: 100%;
+  height: 100%;
+}
+
+.ai-terminal-status {
+  font-size: 11px;
+  color: var(--text-muted);
+  padding: 2px 8px;
+  border-top: 1px solid var(--background-modifier-border);
+  flex-shrink: 0;
+  background: var(--background-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
