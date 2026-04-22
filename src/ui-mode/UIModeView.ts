@@ -33,10 +33,10 @@ import {
   svgCheckCircle,
   svgXCircle,
   svgRefreshCw,
-  svgLock,
   summarizeToolInput,
   summarizeToolInputCompact,
 } from "./ui-components";
+import { svgLock } from "./ui-icons";
 import { escapeHtml } from "./ui-markdown";
 
 export const UI_MODE_VIEW_TYPE = "ai-terminal-ui-mode";
@@ -85,6 +85,16 @@ export class UIModeView extends ItemView {
   private compContentRef = { el: null as HTMLElement | null };
   private currentToolRowRef = { el: null as HTMLElement | null };
 
+  // Streaming status bar
+  private _messageStartTime = 0;
+  private _statusTimer: number | null = null;
+  private _wordRotator: number | null = null;
+  private _currentOutputTokens = 0;
+  private _isThinking = false;
+  private _statusBarEl: HTMLElement | null = null;
+  private _thinkingWords = ["Photosynthesizing…", "Pondering…", "Contemplating…", "Cogitating…", "Ruminating…", "Brainstorming…", "Analyzing…", "Synthesizing…", "Processing…", "Computing…", "Reasoning…", "Reflecting…"];
+  private _thinkingWordIndex = 0;
+
   constructor(leaf: WorkspaceLeaf, options: UIModeOptions) {
     super(leaf);
     this.options = options;
@@ -119,6 +129,7 @@ export class UIModeView extends ItemView {
   }
 
   async onClose(): Promise<void> {
+    this.clearStatusTracking();
     this.client.dispose();
   }
 
@@ -183,6 +194,40 @@ export class UIModeView extends ItemView {
     }
   }
 
+  // ─── Streaming Status Bar ───
+
+  private startStatusTracking(): void {
+    this.clearStatusTracking();
+    this._messageStartTime = Date.now();
+    this._currentOutputTokens = 0;
+    this._isThinking = false;
+    this._thinkingWordIndex = 0;
+    if (this.currentTurnEl) {
+      this._statusBarEl = this.currentTurnEl.createDiv({ cls: "ui-stream-status" });
+      this.updateStatusBar();
+    }
+    this._statusTimer = window.setInterval(() => this.updateStatusBar(), 1000);
+    this._wordRotator = window.setInterval(() => {
+      this._thinkingWordIndex = (this._thinkingWordIndex + 1) % this._thinkingWords.length;
+      this.updateStatusBar();
+    }, 2500);
+  }
+
+  private updateStatusBar(): void {
+    if (!this._statusBarEl) return;
+    const elapsed = Math.floor((Date.now() - this._messageStartTime) / 1000);
+    const word = this._thinkingWords[this._thinkingWordIndex];
+    const tokensStr = this._currentOutputTokens > 0 ? ` · ↓ ${this._currentOutputTokens} tokens` : "";
+    const thinkingStr = this._isThinking ? " · thinking" : "";
+    this._statusBarEl.innerHTML = `<span class="ui-stream-status-spinner">${svgLoader()}</span> <span class="ui-stream-status-word">${word}</span> <span class="ui-stream-status-meta">(${elapsed}s${tokensStr}${thinkingStr})</span>`;
+  }
+
+  private clearStatusTracking(): void {
+    if (this._statusTimer) { clearInterval(this._statusTimer); this._statusTimer = null; }
+    if (this._wordRotator) { clearInterval(this._wordRotator); this._wordRotator = null; }
+    if (this._statusBarEl) { this._statusBarEl.remove(); this._statusBarEl = null; }
+  }
+
   // ─── Client Callbacks ───
 
   private onClientInit(event: SystemInitEvent): void {
@@ -218,6 +263,7 @@ export class UIModeView extends ItemView {
           this.currentTurnEl?.querySelectorAll(".ui-tool-status-running").forEach(el => el.remove());
           this.currentTurnEl?.querySelectorAll(".ui-approval-reexecuting").forEach(el => el.remove());
         }
+        this.startStatusTracking();
         break;
       }
       case "content_block_start": {
@@ -240,10 +286,14 @@ export class UIModeView extends ItemView {
           if (delta.type === "text_delta") {
             this.streamingState.textContent += delta.text;
             renderContent(this.compContentRef, this.currentTurnEl!, this.streamingState.textContent);
+            this._isThinking = false;
+            this.updateStatusBar();
             scrollToBottom(this.messagesContainer);
           } else if (delta.type === "thinking_delta") {
             this.streamingState.thinkingContent += delta.thinking;
             renderThinking(this.currentTurnEl!, this.compThinkingRef, this.streamingState.thinkingContent);
+            this._isThinking = true;
+            this.updateStatusBar();
             scrollToBottom(this.messagesContainer);
           } else if (delta.type === "input_json_delta") {
             this.streamingState.toolInput += delta.partial_json;
@@ -257,19 +307,25 @@ export class UIModeView extends ItemView {
         break;
       }
       case "message_delta": {
-        if ("delta" in e && "stop_reason" in (e as { delta: { stop_reason: string } }).delta) {
-          const stopReason = (e as { delta: { stop_reason: string } }).delta.stop_reason;
+        const msgDelta = e as unknown as { delta: { stop_reason: string }; usage: Record<string, unknown> };
+        if (msgDelta.delta && "stop_reason" in msgDelta.delta) {
+          const stopReason = msgDelta.delta.stop_reason;
           if (stopReason === "tool_use" && this.currentToolRowRef.el) {
             const status = this.currentToolRowRef.el.querySelector(".ui-tool-status");
             if (status) status.innerHTML = `<span class="ui-status-running">${svgLoader()}</span>`;
             scrollToBottom(this.messagesContainer);
           }
         }
+        if (msgDelta.usage && typeof msgDelta.usage.output_tokens === "number") {
+          this._currentOutputTokens = msgDelta.usage.output_tokens;
+          this.updateStatusBar();
+        }
         break;
       }
       case "message_stop": {
         this.currentTurnEl?.querySelectorAll(".ui-status-running").forEach(el => el.remove());
         this.streamingState = null;
+        this.clearStatusTracking();
         break;
       }
     }
@@ -397,6 +453,7 @@ export class UIModeView extends ItemView {
   // ─── Result / Error / Exit ───
 
   private onClientResult(event: ResultEvent): void {
+    this.clearStatusTracking();
     removeWaitingIndicator(this.messagesContainer);
     this._turnCount++;
     this._turnActive = false;
@@ -428,6 +485,7 @@ export class UIModeView extends ItemView {
   }
 
   private onClientExit(code: number | null): void {
+    this.clearStatusTracking();
     this.headerStatusEl.textContent = "disconnected";
     this.headerStatusEl.removeClass("ui-status-connected");
     if (this._approvalState !== "pending_approval") {
@@ -437,6 +495,7 @@ export class UIModeView extends ItemView {
   }
 
   private resetToIdle(message: string): void {
+    this.clearStatusTracking();
     this._isProcessing = false;
     this._approvalState = "idle";
     this._deniedTools = [];

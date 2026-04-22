@@ -290,7 +290,7 @@ const CSS_CONTENT = `
 /* ═══ Content (Markdown) ═══ */
 .ui-comp-content {
   font-size: 14px;
-  line-height: 1.65;
+  line-height: 1.5;
   color: var(--text-normal);
   word-break: break-word;
 }
@@ -300,7 +300,7 @@ const CSS_CONTENT = `
 .md-h1 {
   font-size: 20px;
   font-weight: 700;
-  margin: 16px 0 8px;
+  margin: 12px 0 6px;
   color: var(--text-normal);
   letter-spacing: -0.02em;
   line-height: 1.2;
@@ -308,7 +308,7 @@ const CSS_CONTENT = `
 .md-h2 {
   font-size: 17px;
   font-weight: 600;
-  margin: 14px 0 6px;
+  margin: 10px 0 5px;
   color: var(--text-normal);
   letter-spacing: -0.01em;
   line-height: 1.25;
@@ -318,12 +318,12 @@ const CSS_CONTENT = `
 .md-h3 {
   font-size: 15px;
   font-weight: 600;
-  margin: 12px 0 4px;
+  margin: 8px 0 3px;
   color: var(--text-normal);
   line-height: 1.3;
 }
 .md-code-block {
-  margin: 12px 0;
+  margin: 8px 0;
   border-radius: 8px;
   overflow: hidden;
   background: var(--background-primary-alt);
@@ -380,8 +380,8 @@ const CSS_CONTENT = `
   color: var(--text-accent, var(--text-normal));
 }
 .md-blockquote {
-  margin: 8px 0;
-  padding: 8px 14px;
+  margin: 6px 0;
+  padding: 6px 12px;
   border-left: 3px solid var(--interactive-accent);
   background: var(--background-secondary-alt);
   border-radius: 0 6px 6px 0;
@@ -391,7 +391,7 @@ const CSS_CONTENT = `
 .md-list-item {
   padding-left: 18px;
   position: relative;
-  margin: 4px 0;
+  margin: 2px 0;
 }
 .md-list-bullet {
   position: absolute;
@@ -410,7 +410,7 @@ const CSS_CONTENT = `
 .md-hr {
   border: none;
   border-top: 1px solid var(--background-modifier-border);
-  margin: 14px 0;
+  margin: 10px 0;
 }
 .md-table {
   width: 100%;
@@ -731,5 +731,36 @@ const CSS_CONTENT = `
 .ui-supplement-btn-row {
   display: flex;
   gap: 6px;
+}
+
+/* ═══ Streaming Status Bar ═══ */
+.ui-stream-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0 2px;
+  font-size: 11px;
+  color: var(--text-faint);
+  animation: uiFadeIn 0.2s ease;
+}
+.ui-stream-status-spinner {
+  display: flex;
+  align-items: center;
+  animation: uiSpin 2s linear infinite;
+  opacity: 0.5;
+}
+.ui-stream-status-spinner svg {
+  width: 12px;
+  height: 12px;
+  display: block;
+}
+.ui-stream-status-word {
+  font-style: italic;
+  color: var(--text-muted);
+}
+.ui-stream-status-meta {
+  font-family: var(--font-monospace);
+  font-size: 10.5px;
+  opacity: 0.75;
 }
 `;
