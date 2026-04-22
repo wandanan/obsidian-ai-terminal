@@ -80,11 +80,11 @@ export function renderMarkdown(text: string): string {
   html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener" class="md-link">$1</a>');
 
   // 任务列表（必须在无序列表之前处理）
-  html = html.replace(/^(\s*)[-*] \[ \] (.+)$/gm, '<div class="md-list-item"><span class="md-task-box"></span> $2</div>');
-  html = html.replace(/^(\s*)[-*] \[x\] (.+)$/gm, '<div class="md-list-item"><span class="md-task-box md-task-checked"></span> $2</div>');
+  html = html.replace(/^(\s*)[-*·•] \[ \] (.+)$/gm, '<div class="md-list-item"><span class="md-task-box"></span> $2</div>');
+  html = html.replace(/^(\s*)[-*·•] \[x\] (.+)$/gm, '<div class="md-list-item"><span class="md-task-box md-task-checked"></span> $2</div>');
 
-  // 无序列表
-  html = html.replace(/^(\s*)[-*] (.+)$/gm, '<div class="md-list-item"><span class="md-list-bullet">&#8226;</span> $2</div>');
+  // 无序列表（支持标准 - / * 以及 Claude 常用的 · / •）
+  html = html.replace(/^(\s*)[-*·•] (.+)$/gm, '<div class="md-list-item"><span class="md-list-bullet">&#8226;</span> $2</div>');
 
   // 有序列表（保留实际序号）
   html = html.replace(/^(\s*)(\d+)\. (.+)$/gm, '<div class="md-list-item"><span class="md-list-num">$2.</span> $3</div>');
@@ -92,12 +92,15 @@ export function renderMarkdown(text: string): string {
   // 分隔线
   html = html.replace(/^---+/gm, '<div class="md-hr"></div>');
 
-  // 压缩相邻列表项之间的空行，避免列表间距过大
-  html = html.replace(/(<div class="md-list-item">[\s\S]*?<\/div>)\n\n(?=<div class="md-list-item">)/g, '$1\n');
+  // 压缩相邻列表项之间的空行（包括多行空行），避免列表间距过大
+  html = html.replace(/(<div class="md-list-item">[\s\S]*?<\/div>)\n\n+(?=<div class="md-list-item">)/g, '$1');
 
   // 换行：单个换行 → <br>，连续换行 → 紧凑段落间隙
   html = html.replace(/\n/g, "<br>");
   html = html.replace(/(?:<br>){2,}/g, '<div class="md-para-gap"></div>');
+
+  // 去掉块级元素后面多余的 <br>（<div> 自己会换行，不需要 <br>）
+  html = html.replace(/<\/div><br>/g, '</div>');
 
   // 恢复代码块（必须在换行处理之后，避免破坏代码块内部格式）
   for (const { placeholder, html: blockHtml } of codeBlocks) {
