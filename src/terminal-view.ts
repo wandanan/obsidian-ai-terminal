@@ -6,6 +6,7 @@ import { buildSpawnConfig } from "./platform";
 import { projectDirOf } from "./main";
 import { DirSuggestModal } from "./dir-suggest-modal";
 import { TerminalSession } from "./terminal-session";
+import { UI_MODE_VIEW_TYPE } from "./ui-mode/UIModeView";
 
 export const TERMINAL_VIEW_TYPE = "obsidian-ai-terminal";
 
@@ -83,6 +84,28 @@ export class TerminalView extends ItemView {
     this.cwdButtonEl.title = this.vaultRoot;
     this.cwdButtonEl.addEventListener("click", () => {
       this.openDirPicker();
+    });
+
+    // Mode switch button - switch to UI mode
+    const modeSwitchBtn = this.tabBarEl.createEl("button", {
+      cls: "ai-terminal-mode-btn",
+      text: "UI",
+    });
+    modeSwitchBtn.title = "Switch to UI Chat Mode";
+    modeSwitchBtn.style.cssText = `
+      margin-left: auto;
+      padding: 4px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      border-radius: 4px;
+      background: var(--interactive-accent);
+      color: var(--text-on-accent);
+      border: none;
+      cursor: pointer;
+      min-width: 40px;
+    `;
+    modeSwitchBtn.addEventListener("click", () => {
+      this.switchToUIMode();
     });
 
     this.warningEl = this.contentEl.createDiv({ cls: "ai-terminal-warning" });
@@ -640,5 +663,24 @@ export class TerminalView extends ItemView {
         if (d) session.resize(d.cols, d.rows);
       }
     }, 200);
+  }
+
+  private async switchToUIMode(): Promise<void> {
+    // Get current active tab's info before switching
+    const activeTab = this.getActiveTab();
+    const currentCwd = activeTab?.cwd || this.vaultRoot || this.initialCwd;
+
+    // Close this terminal view
+    const leaf = this.leaf;
+
+    // Switch to UI mode view
+    await leaf.setViewState({
+      type: UI_MODE_VIEW_TYPE,
+      active: true,
+      // Pass context through state
+      state: {
+        initialCwd: currentCwd,
+      }
+    });
   }
 }

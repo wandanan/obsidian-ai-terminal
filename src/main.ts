@@ -1,16 +1,34 @@
-import { FileSystemAdapter, MarkdownView, Notice, Plugin, TFile } from "obsidian";
+import { FileSystemAdapter, MarkdownView, Notice, Plugin, TFile, addIcon, WorkspaceLeaf } from "obsidian";
 import { join } from "node:path";
 import { assertDesktopOnly } from "./platform";
 import { streamingExtension, triggerAnimationEffect } from "./streaming-extension";
 import { TERMINAL_VIEW_TYPE, TerminalView } from "./terminal-view";
+import { UI_MODE_VIEW_TYPE, UIModeView } from "./ui-mode/UIModeView";
+
+// Add icon for UI mode
+addIcon("bot", `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>`);
+
+interface AIPluginSettings {
+  defaultMode: 'terminal' | 'ui';
+  preferredTool: string;
+}
+
+const DEFAULT_SETTINGS: AIPluginSettings = {
+  defaultMode: 'terminal',
+  preferredTool: 'claude',
+};
 
 export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
+  settings: AIPluginSettings;
   private pluginDir = "";
   private initialCwd = "";
   private recentlyCreated = new Set<string>();
   private animatedFiles = new Set<string>();
 
   async onload(): Promise<void> {
+    // Load settings
+    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+
     try {
       assertDesktopOnly();
     } catch (error) {
@@ -25,9 +43,16 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
       this.pluginDir = `${vaultPath}/.obsidian/plugins/${this.manifest.id}`;
     }
 
+    // Register Terminal View (existing)
     this.registerView(
       TERMINAL_VIEW_TYPE,
       (leaf) => new TerminalView(leaf, this.pluginDir, this.initialCwd)
+    );
+
+    // Register UI Mode View (new)
+    this.registerView(
+      UI_MODE_VIEW_TYPE,
+      (leaf) => this.createUIModeView(leaf)
     );
 
     // Register streaming text animation for AI-generated content
@@ -60,40 +85,120 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
       })
     );
 
+    // Open Terminal command (existing)
     this.addCommand({
       id: "open-obsidian-ai-terminal",
       name: "Open AI Terminal",
       callback: async () => {
         this.captureInitialCwd();
-        await this.activateView();
+        await this.activateTerminalView();
       }
     });
 
+    // NEW: Open UI Mode command
+    this.addCommand({
+      id: "open-obsidian-ai-ui-mode",
+      name: "Open AI Chat (UI Mode)",
+      callback: async () => {
+        this.captureInitialCwd();
+        await this.activateUIView();
+      }
+    });
+
+    // Ribbon icon - opens default mode
     this.addRibbonIcon("terminal-square", "Open AI Terminal", async () => {
       this.captureInitialCwd();
-      await this.activateView();
+      if (this.settings.defaultMode === 'ui') {
+        await this.activateUIView();
+      } else {
+        await this.activateTerminalView();
+      }
+    });
+
+    // Add settings tab
+    this.addSettingTab(new AISettingTab(this.app, this));
+  }
+
+  private createUIModeView(leaf: WorkspaceLeaf): UIModeView {
+    return new UIModeView(leaf, {
+      toolName: this.settings.preferredTool,
+      cwd: this.initialCwd || this.getVaultPath(),
+      onSwitchToTerminal: () => this.switchToTerminalView(),
     });
   }
 
-  async onunload(): Promise<void> {
-    this.app.workspace.detachLeavesOfType(TERMINAL_VIEW_TYPE);
+  private buildSpawnConfig(cwd: string) {
+    const isWin = process.platform === 'win32';
+    return {
+      shellPath: isWin ? 'powershell.exe' : (process.env.SHELL || '/bin/bash'),
+      shellArgs: isWin ? ['-NoLogo'] : [],
+      cwd,
+      env: {
+        ...process.env,
+        TERM: 'xterm-256color',
+      },
+    };
   }
 
-  /** Capture the active file's directory BEFORE the terminal view takes focus.
-   *  Only goes one level deep from vault root (the "project" directory). */
+  private getVaultPath(): string {
+    const adapter = this.app.vault.adapter;
+    if (adapter instanceof FileSystemAdapter) {
+      return adapter.getBasePath();
+    }
+    return '';
+  }
+
   private captureInitialCwd(): void {
     const adapter = this.app.vault.adapter;
     if (!(adapter instanceof FileSystemAdapter)) return;
     this.initialCwd = projectDirOf(adapter.getBasePath(), this.app.workspace.getActiveFile());
   }
 
-  /** Find the editor showing a newly created file and trigger streaming animation. */
+  private async activateTerminalView(): Promise<void> {
+    // Close UI view if open
+    this.app.workspace.detachLeavesOfType(UI_MODE_VIEW_TYPE);
+
+    const existingLeaf = this.app.workspace.getLeavesOfType(TERMINAL_VIEW_TYPE)[0];
+    if (existingLeaf) {
+      this.app.workspace.revealLeaf(existingLeaf);
+      return;
+    }
+    const leaf = this.app.workspace.getRightLeaf(false);
+    await leaf.setViewState({ type: TERMINAL_VIEW_TYPE, active: true });
+    this.app.workspace.revealLeaf(leaf);
+  }
+
+  private async activateUIView(): Promise<void> {
+    // Close terminal view if open (optional - can have both)
+    // this.app.workspace.detachLeavesOfType(TERMINAL_VIEW_TYPE);
+
+    const existingLeaf = this.app.workspace.getLeavesOfType(UI_MODE_VIEW_TYPE)[0];
+    if (existingLeaf) {
+      this.app.workspace.revealLeaf(existingLeaf);
+      return;
+    }
+    const leaf = this.app.workspace.getRightLeaf(false);
+    await leaf.setViewState({ type: UI_MODE_VIEW_TYPE, active: true });
+    this.app.workspace.revealLeaf(leaf);
+  }
+
+  private async switchToTerminalView(): Promise<void> {
+    // Find the active UI mode leaf and switch it to terminal
+    const activeLeaf = this.app.workspace.getActiveViewOfType(UIModeView)?.leaf;
+    if (activeLeaf) {
+      await activeLeaf.setViewState({ type: TERMINAL_VIEW_TYPE, active: true });
+    } else {
+      // Fallback: close UI view and open terminal
+      await this.activateTerminalView();
+    }
+  }
+
   private tryAnimateCreatedFile(filePath: string): void {
     // Already animated or in progress — skip
     if (this.animatedFiles.has(filePath)) return;
 
     const attempt = (): boolean => {
-      if (this.animatedFiles.has(filePath)) return true; // already done by another timer
+      if (this.animatedFiles.has(filePath)) return true;
       const leaves = this.app.workspace.getLeavesOfType("markdown");
       for (const leaf of leaves) {
         if (leaf.view instanceof MarkdownView && leaf.view.file?.path === filePath) {
@@ -117,22 +222,18 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
     setTimeout(attempt, 1000);
   }
 
-  private async activateView(): Promise<void> {
-    const existingLeaf = this.app.workspace.getLeavesOfType(TERMINAL_VIEW_TYPE)[0];
-    if (existingLeaf) {
-      this.app.workspace.revealLeaf(existingLeaf);
-      return;
-    }
-    const leaf = this.app.workspace.getRightLeaf(false);
-    await leaf.setViewState({ type: TERMINAL_VIEW_TYPE, active: true });
-    this.app.workspace.revealLeaf(leaf);
+  async onunload(): Promise<void> {
+    this.app.workspace.detachLeavesOfType(TERMINAL_VIEW_TYPE);
+    this.app.workspace.detachLeavesOfType(UI_MODE_VIEW_TYPE);
+  }
+
+  async saveSettings() {
+    await this.saveData(this.settings);
   }
 }
 
 /**
  * Get the first-level subdirectory under vaultRoot for a file.
- * e.g. vaultRoot=D:\fl_work, file.path="where-is-stupid/docs/readme.md"
- *      → D:\fl_work\where-is-stupid
  */
 export function projectDirOf(vaultRoot: string, file: { path: string } | null): string {
   if (!file) return vaultRoot;
@@ -141,4 +242,50 @@ export function projectDirOf(vaultRoot: string, file: { path: string } | null): 
     return join(vaultRoot, segments[0]);
   }
   return vaultRoot;
+}
+
+// Settings Tab
+import { App, PluginSettingTab, Setting } from "obsidian";
+
+class AISettingTab extends PluginSettingTab {
+  plugin: EmbeddedTerminalRehearsalPlugin;
+
+  constructor(app: App, plugin: EmbeddedTerminalRehearsalPlugin) {
+    super(app, plugin);
+    this.plugin = plugin;
+  }
+
+  display(): void {
+    const { containerEl } = this;
+    containerEl.empty();
+
+    containerEl.createEl('h2', { text: 'AI Terminal Settings' });
+
+    new Setting(containerEl)
+      .setName('Default Mode')
+      .setDesc('Choose which mode opens when clicking the ribbon icon')
+      .addDropdown(dropdown =>
+        dropdown
+          .addOption('terminal', 'Terminal Mode')
+          .addOption('ui', 'UI Mode (Chat)')
+          .setValue(this.plugin.settings.defaultMode)
+          .onChange(async (value) => {
+            this.plugin.settings.defaultMode = value as 'terminal' | 'ui';
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName('Preferred AI Tool')
+      .setDesc('Used for UI mode display name')
+      .addText(text =>
+        text
+          .setPlaceholder('claude')
+          .setValue(this.plugin.settings.preferredTool)
+          .onChange(async (value) => {
+            this.plugin.settings.preferredTool = value;
+            await this.plugin.saveSettings();
+          })
+      );
+  }
 }
