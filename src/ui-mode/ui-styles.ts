@@ -294,12 +294,12 @@ const CSS_CONTENT = `
 /* ═══ Content (Markdown) ═══ */
 .ui-comp-content {
   font-size: 14px;
-  line-height: 1.4;
+  line-height: 1.5;
   color: var(--text-normal);
   word-break: break-word;
 }
 .md-para-gap {
-  height: 6px;
+  height: 4px;
 }
 .ui-comp-content:empty { display: none; }
 

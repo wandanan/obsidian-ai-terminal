@@ -92,6 +92,9 @@ export function renderMarkdown(text: string): string {
   // 分隔线
   html = html.replace(/^---+/gm, '<div class="md-hr"></div>');
 
+  // 压缩相邻列表项之间的空行，避免列表间距过大
+  html = html.replace(/(<div class="md-list-item">[\s\S]*?<\/div>)\n\n(?=<div class="md-list-item">)/g, '$1\n');
+
   // 换行：单个换行 → <br>，连续换行 → 紧凑段落间隙
   html = html.replace(/\n/g, "<br>");
   html = html.replace(/(?:<br>){2,}/g, '<div class="md-para-gap"></div>');
