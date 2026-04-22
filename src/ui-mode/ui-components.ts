@@ -1,0 +1,219 @@
+// ui-components.ts — DOM 组件渲染辅助函数
+
+import { getToolIcon } from "./ui-icons";
+import { renderMarkdown, escapeHtml, bindCodeCopyButtons } from "./ui-markdown";
+import type { DeniedToolCall } from "./claude-types";
+
+// ─── Tool input summarization ───
+
+export function summarizeToolInput(toolName: string, input: Record<string, unknown>): string {
+  switch (toolName) {
+    case "Write": return `\u5199\u5165 ${input.file_path || input.filePath || "?"} (${String(input.content || "").length} chars)`;
+    case "Edit": return `\u7F16\u8F91 ${input.file_path || input.filePath || "?"}`;
+    case "Bash": return `\u6267\u884C: ${input.command || "?"}`;
+    default: return `${toolName}: ${JSON.stringify(input).substring(0, 100)}`;
+  }
+}
+
+export function summarizeToolInputCompact(toolName: string, input: Record<string, unknown>): string {
+  switch (toolName) {
+    case "Read": case "Write": case "Edit": {
+      const fp = String(input.file_path || input.filePath || "");
+      return fp.split(/[/\\]/).pop() || fp;
+    }
+    case "Bash": {
+      const cmd = String(input.command || "");
+      return cmd.length > 35 ? cmd.substring(0, 35) + "\u2026" : cmd;
+    }
+    case "Glob": return String(input.pattern || "");
+    case "Grep": return `"${input.pattern || ""}"`;
+    default: return "";
+  }
+}
+
+// ─── Approval card helpers ───
+
+export function setCardStatus(card: HTMLElement, status: string): void {
+  let el = card.querySelector(".ui-approval-status") as HTMLElement;
+  if (!el) el = card.createDiv({ cls: "ui-approval-status" });
+  el.textContent = status;
+}
+
+export function disableApprovalButtons(card: HTMLElement): void {
+  card.querySelectorAll(".ui-approval-btn").forEach(btn => { (btn as HTMLButtonElement).disabled = true; });
+}
+
+export interface ApprovalCallbacks {
+  onApprove: (tool: DeniedToolCall, card: HTMLElement) => void;
+  onReject: (tool: DeniedToolCall, card: HTMLElement) => void;
+  onSupplement: (tool: DeniedToolCall, card: HTMLElement) => void;
+}
+
+export function createApprovalButtons(container: HTMLElement, tool: DeniedToolCall, card: HTMLElement, callbacks: ApprovalCallbacks): void {
+  container.empty();
+  const approveBtn = container.createEl("button", { cls: "ui-approval-btn ui-approval-approve", text: "允许" });
+  approveBtn.addEventListener("click", () => callbacks.onApprove(tool, card));
+  const rejectBtn = container.createEl("button", { cls: "ui-approval-btn ui-approval-reject", text: "拒绝" });
+  rejectBtn.addEventListener("click", () => callbacks.onReject(tool, card));
+  const supplementBtn = container.createEl("button", { cls: "ui-approval-btn ui-approval-supplement", text: "补充" });
+  supplementBtn.addEventListener("click", () => callbacks.onSupplement(tool, card));
+}
+
+export function renderApprovalCard(parent: HTMLElement, tool: DeniedToolCall, callbacks: ApprovalCallbacks): HTMLElement {
+  const card = parent.createDiv({ cls: "ui-approval-card" });
+  card.setAttribute("data-tool-use-id", tool.toolUseId);
+
+  const header = card.createDiv({ cls: "ui-approval-header" });
+  header.innerHTML = `${svgLock()} <strong>${escapeHtml(tool.toolName)}</strong> 需要确认`;
+
+  const params = card.createDiv({ cls: "ui-approval-params" });
+  params.textContent = summarizeToolInput(tool.toolName, tool.toolInput);
+
+  const detailToggle = card.createEl("button", { cls: "ui-approval-detail-toggle", text: "\u67E5\u770B\u8BE6\u60C5" });
+  const detail = card.createDiv({ cls: "ui-approval-detail" });
+  detail.style.display = "none";
+  detail.innerHTML = `<pre>${escapeHtml(JSON.stringify(tool.toolInput, null, 2))}</pre>`;
+  detailToggle.addEventListener("click", () => {
+    const open = detail.style.display === "none";
+    detail.style.display = open ? "block" : "none";
+    detailToggle.textContent = open ? "\u9690\u85CF\u8BE6\u60C5" : "\u67E5\u770B\u8BE6\u60C5";
+  });
+
+  const actions = card.createDiv({ cls: "ui-approval-actions" });
+  createApprovalButtons(actions, tool, card, callbacks);
+
+  return card;
+}
+
+// Re-import for local use within this module
+import { svgLock } from "./ui-icons";
+import { svgLoader, svgCheckCircle, svgXCircle, svgRefreshCw } from "./ui-icons";
+
+// ─── Message components ───
+
+export function addUserMessage(messagesContainer: HTMLElement, text: string): void {
+  removeWaitingIndicator(messagesContainer);
+  const el = messagesContainer.createDiv({ cls: "ui-user-msg" });
+  el.createDiv({ cls: "ui-user-bubble", text });
+  scrollToBottom(messagesContainer);
+}
+
+export function addSystemMessage(messagesContainer: HTMLElement, text: string): void {
+  messagesContainer.createDiv({ cls: "ui-system-msg", text });
+  scrollToBottom(messagesContainer);
+}
+
+export function startAITurn(messagesContainer: HTMLElement, toolName: string): HTMLElement {
+  const turn = messagesContainer.createDiv({ cls: "ui-ai-turn" });
+  const label = turn.createDiv({ cls: "ui-ai-turn-label" });
+  label.textContent = toolName;
+  // 等待动画点
+  const dots = label.createSpan({ cls: "ui-ai-turn-dots" });
+  scrollToBottom(messagesContainer);
+  return turn;
+}
+
+// ─── Three independent visual components ───
+
+export function renderThinking(turnEl: HTMLElement, compRef: { el: HTMLElement | null }, text: string): void {
+  turnEl.querySelectorAll(".ui-ai-turn-dots").forEach(el => el.remove());
+
+  if (!compRef.el) {
+    const comp = turnEl.createDiv({ cls: "ui-comp ui-comp-thinking" });
+    const header = comp.createDiv({ cls: "ui-comp-thinking-header" });
+    header.setAttribute("data-open", "false");
+    const brainSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M9 13a4.5 4.5 0 0 0 3-4"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M12 13h4"/><path d="M12 18h6a2 2 0 0 1 2 2v1"/><path d="M12 8h8"/><path d="M16 8V5a2 2 0 0 1 2-2"/><circle cx="16" cy="13" r=".5"/><circle cx="18" cy="3" r=".5"/><circle cx="20" cy="21" r=".5"/><circle cx="20" cy="8" r=".5"/></svg>`;
+    const chevronSvg = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><polyline points="6 9 12 15 18 9"/></svg>`;
+    header.innerHTML = `${brainSvg} <span class="ui-comp-thinking-title">思考过程</span> <span class="ui-comp-thinking-toggle">${chevronSvg}</span>`;
+    const body = comp.createDiv({ cls: "ui-comp-thinking-body" });
+    body.style.display = "none";
+    compRef.el = body;
+
+    header.addEventListener("click", () => {
+      const open = body.style.display === "none";
+      body.style.display = open ? "block" : "none";
+      header.setAttribute("data-open", String(open));
+    });
+  }
+
+  compRef.el.textContent = text;
+}
+
+export function renderToolCall(
+  turnEl: HTMLElement,
+  compRef: { el: HTMLElement | null },
+  toolName: string,
+  partialInput: string,
+  currentToolRowRef: { el: HTMLElement | null }
+): void {
+  turnEl.querySelectorAll(".ui-ai-turn-dots").forEach(el => el.remove());
+
+  if (!compRef.el) {
+    compRef.el = turnEl.createDiv({ cls: "ui-comp ui-comp-tools" });
+  }
+
+  // 同一个 tool_use block 内持续更新
+  if (!currentToolRowRef.el || currentToolRowRef.el.dataset.toolName !== toolName) {
+    const row = compRef.el.createDiv({ cls: "ui-tool-row" });
+    row.dataset.toolName = toolName;
+    const icon = getToolIcon(toolName);
+    row.innerHTML = `<span class="ui-tool-row-icon">${icon}</span> <span class="ui-tool-row-name">${escapeHtml(toolName)}</span> <span class="ui-tool-row-params"></span> <span class="ui-tool-status"></span>`;
+    currentToolRowRef.el = row;
+  }
+
+  // 更新参数摘要
+  const paramsEl = currentToolRowRef.el.querySelector(".ui-tool-row-params");
+  if (paramsEl) {
+    let summary = "";
+    try {
+      const parsed = JSON.parse(partialInput);
+      summary = summarizeToolInputCompact(toolName, parsed);
+    } catch { summary = ""; }
+    paramsEl.textContent = summary;
+  }
+}
+
+export function renderContent(compRef: { el: HTMLElement | null }, turnEl: HTMLElement, text: string): void {
+  turnEl.querySelectorAll(".ui-ai-turn-dots").forEach(el => el.remove());
+
+  if (!compRef.el) {
+    compRef.el = turnEl.createDiv({ cls: "ui-comp ui-comp-content" });
+  }
+
+  compRef.el.innerHTML = renderMarkdown(text);
+
+  // 绑定代码块复制按钮（每次 innerHTML 覆盖后重新绑定）
+  bindCodeCopyButtons(compRef.el);
+}
+
+export function finalizeAITurn(turnEl: HTMLElement | null): void {
+  if (turnEl) {
+    turnEl.querySelectorAll(".ui-ai-turn-dots").forEach(el => el.remove());
+    turnEl.removeClass("ui-ai-turn-active");
+  }
+}
+
+// ─── Waiting indicator ───
+
+export function showWaitingIndicator(messagesContainer: HTMLElement): void {
+  removeWaitingIndicator(messagesContainer);
+  const el = messagesContainer.createDiv({ cls: "ui-waiting" });
+  el.createSpan({ cls: "ui-waiting-dot" });
+  el.createSpan({ cls: "ui-waiting-dot" });
+  el.createSpan({ cls: "ui-waiting-dot" });
+  scrollToBottom(messagesContainer);
+}
+
+export function removeWaitingIndicator(messagesContainer: HTMLElement): void {
+  messagesContainer.querySelectorAll(".ui-waiting").forEach(el => el.remove());
+}
+
+export function scrollToBottom(messagesContainer: HTMLElement): void {
+  requestAnimationFrame(() => {
+    messagesContainer.scrollTop = messagesContainer.scrollHeight;
+  });
+}
+
+// ─── Re-export icons for convenience ───
+
+export { svgLoader, svgCheckCircle, svgXCircle, svgRefreshCw } from "./ui-icons";

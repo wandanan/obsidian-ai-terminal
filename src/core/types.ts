@@ -1,24 +1,3 @@
-export interface XTermInstance {
-  open(container: HTMLElement): void;
-  write(data: string): void;
-  writeln(data: string): void;
-  focus(): void;
-  loadAddon(addon: unknown): void;
-  onData(callback: (data: string) => void): DisposableLike;
-  onResize?(callback: (payload: { cols: number; rows: number }) => void): DisposableLike;
-  dispose(): void;
-}
-
-export interface XTermFitAddonInstance {
-  fit(): void;
-  activate?(terminal: XTermInstance): void;
-  dispose?(): void;
-  proposedDimensions?: {
-    cols: number;
-    rows: number;
-  };
-}
-
 export interface PtyProcess {
   pid: number;
   write(data: string): void;

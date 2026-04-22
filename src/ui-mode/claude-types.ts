@@ -1,0 +1,143 @@
+// claude-types.ts — Claude Code JSON 流协议的类型定义
+
+// ─── 输出事件类型（Claude Code stdout 输出的 JSON） ───
+
+export interface SystemInitEvent {
+  type: "system";
+  subtype: "init";
+  session_id: string;
+  tools: string[];
+  model: string;
+  [key: string]: unknown;
+}
+
+export interface StreamContentBlockStart {
+  type: "content_block_start";
+  content_block: { type: "text"; text: string } | { type: "thinking"; thinking: string; signature: string } | { type: "tool_use"; id: string; name: string; input: object };
+  index: number;
+}
+
+export interface StreamContentBlockDelta {
+  type: "content_block_delta";
+  delta:
+    | { type: "text_delta"; text: string }
+    | { type: "thinking_delta"; thinking: string }
+    | { type: "input_json_delta"; partial_json: string };
+  index: number;
+}
+
+export interface StreamContentBlockStop {
+  type: "content_block_stop";
+  index: number;
+}
+
+export interface StreamMessageDelta {
+  type: "message_delta";
+  delta: { stop_reason: string };
+  usage: Record<string, unknown>;
+}
+
+export interface StreamEvent {
+  type: "stream_event";
+  event:
+    | { type: "message_start"; message: { id: string; model: string; role: string; content: unknown[]; usage: Record<string, unknown> } }
+    | StreamContentBlockStart
+    | StreamContentBlockDelta
+    | StreamContentBlockStop
+    | StreamMessageDelta
+    | { type: "message_stop" };
+  session_id: string;
+  parent_tool_use_id: string | null;
+}
+
+export interface AssistantEvent {
+  type: "assistant";
+  message: {
+    model: string;
+    id: string;
+    role: "assistant";
+    type: "message";
+    content: Array<
+      | { type: "text"; text: string }
+      | { type: "thinking"; thinking: string; signature: string }
+      | { type: "tool_use"; id: string; name: string; input: object }
+    >;
+    usage: Record<string, unknown>;
+  };
+  session_id: string;
+}
+
+export interface ResultEvent {
+  type: "result";
+  subtype: string;
+  is_error: boolean;
+  duration_ms: number;
+  num_turns: number;
+  result?: string;
+  session_id: string;
+  total_cost_usd: number;
+  usage: Record<string, unknown>;
+}
+
+export interface ToolResultEvent {
+  type: "user";
+  message: {
+    role: "user";
+    content: Array<{
+      tool_use_id: string;
+      type: "tool_result";
+      content: string;
+      is_error?: boolean;
+    }>;
+  };
+  session_id: string;
+  parent_tool_use_id: string | null;
+  timestamp?: string;
+  tool_use_result?: {
+    type: string;
+    file?: {
+      filePath: string;
+      content: string;
+      numLines: number;
+      startLine: number;
+      totalLines: number;
+    };
+    [key: string]: unknown;
+  };
+}
+
+export type ClaudeOutputEvent = SystemInitEvent | StreamEvent | AssistantEvent | ResultEvent | ToolResultEvent;
+
+// ─── 输入消息格式（写入 Claude Code stdin） ───
+
+export interface UserMessage {
+  type: "user";
+  message: {
+    role: "user";
+    content: string | Array<{ type: "text"; text: string } | { type: "image"; source: { type: "base64"; media_type: string; data: string } }>;
+  };
+}
+
+// ─── 权限模式与审批类型 ───
+
+export type PermissionMode = "auto-approve" | "ask-user";
+
+export interface DeniedToolCall {
+  toolUseId: string;
+  toolName: string;
+  toolInput: Record<string, unknown>;
+  errorMessage: string;
+}
+
+// ─── 回调类型 ───
+
+export interface ClaudeStreamCallbacks {
+  onInit?: (event: SystemInitEvent) => void;
+  onStreamEvent?: (event: StreamEvent) => void;
+  onAssistant?: (event: AssistantEvent) => void;
+  onToolResult?: (event: ToolResultEvent) => void;
+  onPermissionDenied?: (deniedTools: DeniedToolCall[]) => void;
+  onResult?: (event: ResultEvent) => void;
+  onError?: (error: string) => void;
+  onExit?: (code: number | null) => void;
+}

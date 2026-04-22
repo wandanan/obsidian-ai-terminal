@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
-import type { DisposableLike, TerminalSpawnConfig } from "./types";
+import type { DisposableLike, TerminalSpawnConfig } from "../core/types";
 
 interface BridgeMessage {
   type: string;

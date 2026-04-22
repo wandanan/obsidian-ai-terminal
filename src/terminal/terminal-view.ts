@@ -2,11 +2,13 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { FileSystemAdapter, ItemView, Notice, WorkspaceLeaf } from "obsidian";
 import { basename } from "node:path";
-import { buildSpawnConfig } from "./platform";
-import { projectDirOf } from "./main";
+import { buildSpawnConfig } from "../core/platform";
+import { projectDirOf } from "../utils";
 import { DirSuggestModal } from "./dir-suggest-modal";
 import { TerminalSession } from "./terminal-session";
-import { UI_MODE_VIEW_TYPE } from "./ui-mode/UIModeView";
+import { createTerminalInstance, fitAndResize } from "./terminal-xterm";
+import { attachClipboardHandlers } from "./terminal-clipboard";
+import { UI_MODE_VIEW_TYPE } from "../ui-mode/UIModeView";
 
 export const TERMINAL_VIEW_TYPE = "obsidian-ai-terminal";
 
@@ -196,11 +198,7 @@ export class TerminalView extends ItemView {
     const ro = new ResizeObserver(() => {
       const tab = this.getActiveTab();
       if (tab) {
-        tab.fitAddon.fit();
-        const d = tab.fitAddon.proposeDimensions();
-        if (d) {
-          tab.session.resize(d.cols, d.rows);
-        }
+        fitAndResize(tab.fitAddon, tab.session);
       }
     });
     ro.observe(this.surfaceEl);
@@ -250,44 +248,7 @@ export class TerminalView extends ItemView {
 
       const spawnConfig = buildSpawnConfig(tabCwd);
 
-      const xterm = new Terminal({
-        cursorBlink: true,
-        rightClickSelectsWord: false,
-        fontFamily: "Consolas, 'Courier New', monospace",
-        fontSize: 13,
-        scrollback: 5000,
-        theme: {
-          background: "#1e1e1e",
-          foreground: "#d4d4d4",
-          cursor: "#d4d4d4",
-          selectionBackground: "#264f78",
-          black: "#000000",
-          red: "#cd3131",
-          green: "#0dbc79",
-          yellow: "#e5e510",
-          blue: "#2472c8",
-          magenta: "#bc3fbc",
-          cyan: "#11a8cd",
-          white: "#e5e5e5",
-          brightBlack: "#666666",
-          brightRed: "#f14c4c",
-          brightGreen: "#23d18b",
-          brightYellow: "#f5f543",
-          brightBlue: "#3b8eea",
-          brightMagenta: "#d670d6",
-          brightCyan: "#29b8db",
-          brightWhite: "#ffffff",
-        },
-      });
-
-      const fitAddon = new FitAddon();
-      xterm.loadAddon(fitAddon);
-      xterm.open(containerEl);
-
-      const dims = fitAddon.proposeDimensions();
-      const cols = dims?.cols ?? 80;
-      const rows = dims?.rows ?? 24;
-
+      const { xterm, fitAddon, cols, rows } = createTerminalInstance(containerEl);
       const session = new TerminalSession(this.pluginDir, spawnConfig, cols, rows);
 
       const disposables: { dispose(): void }[] = [];
@@ -307,64 +268,14 @@ export class TerminalView extends ItemView {
         })
       );
 
-      // Copy: Ctrl+C with selection → copy to clipboard
-      // Paste: Ctrl+V or right-click → paste from clipboard (once)
-      let pasteLock = false;
-      xterm.attachCustomKeyEventHandler((event: KeyboardEvent) => {
-        if (event.type === "keydown") {
-          // Ctrl+C copy
-          if (event.ctrlKey && event.key === "c" && !event.shiftKey && xterm.hasSelection()) {
-            navigator.clipboard.writeText(xterm.getSelection());
-            return false;
-          }
-          // Ctrl+V paste — read clipboard ourselves, write once
-          if (event.ctrlKey && event.key === "v" && !event.shiftKey) {
-            if (pasteLock) return false;
-            pasteLock = true;
-            navigator.clipboard.readText().then((text) => {
-              if (text) session.write(text);
-              setTimeout(() => { pasteLock = false; }, 300);
-            }).catch(() => { pasteLock = false; });
-            return false;
-          }
-        }
-        return true;
-      });
-
-      // Also block xterm's native paste event to prevent double paste
-      xterm.element?.addEventListener("paste", (e: ClipboardEvent) => {
-        e.preventDefault();
-        e.stopPropagation();
-        if (pasteLock) return;
-        pasteLock = true;
-        const text = e.clipboardData?.getData("text");
-        if (text) session.write(text);
-        setTimeout(() => { pasteLock = false; }, 300);
-      }, true);
-
-      // Right-click paste from clipboard
-      containerEl.addEventListener("contextmenu", (e: MouseEvent) => {
-        e.preventDefault();
-        e.stopPropagation();
-        // Ensure terminal is focused before pasting
-        xterm.focus();
-        navigator.clipboard.readText().then((text) => {
-          if (text) {
-            session.write(text);
-          }
-        }).catch((err) => {
-          console.error("[terminal-view] clipboard read failed:", err);
-        });
-      });
+      // Clipboard handlers (Ctrl+C/V, paste, right-click)
+      const clipboardHandlers = attachClipboardHandlers(xterm, session, containerEl);
+      disposables.push(clipboardHandlers);
 
       // Per-tab resize observer
       const resizeObserver = new ResizeObserver(() => {
         if (this.activeTabId === id) {
-          fitAddon.fit();
-          const d = fitAddon.proposeDimensions();
-          if (d) {
-            session.resize(d.cols, d.rows);
-          }
+          fitAndResize(fitAddon, session);
         }
       });
       resizeObserver.observe(containerEl);
@@ -417,11 +328,7 @@ export class TerminalView extends ItemView {
       // Delayed refit
       setTimeout(() => {
         if (this.activeTabId === id) {
-          fitAddon.fit();
-          const d = fitAddon.proposeDimensions();
-          if (d) {
-            session.resize(d.cols, d.rows);
-          }
+          fitAndResize(fitAddon, session);
         }
       }, 200);
 
@@ -448,11 +355,7 @@ export class TerminalView extends ItemView {
     tab.tabBtnEl.addClass("active");
 
     // Fit and focus
-    tab.fitAddon.fit();
-    const d = tab.fitAddon.proposeDimensions();
-    if (d) {
-      tab.session.resize(d.cols, d.rows);
-    }
+    fitAndResize(tab.fitAddon, tab.session);
     tab.xterm.focus();
 
     // Update workspace button tooltip
@@ -540,44 +443,9 @@ export class TerminalView extends ItemView {
     // Rebuild session & xterm in the same container
     const spawnConfig = buildSpawnConfig(tab.cwd);
 
-    const xterm = new Terminal({
-      cursorBlink: true,
-      fontFamily: "Consolas, 'Courier New', monospace",
-      fontSize: 13,
-      scrollback: 5000,
-      theme: {
-        background: "#1e1e1e",
-        foreground: "#d4d4d4",
-        cursor: "#d4d4d4",
-        selectionBackground: "#264f78",
-        black: "#000000",
-        red: "#cd3131",
-        green: "#0dbc79",
-        yellow: "#e5e510",
-        blue: "#2472c8",
-        magenta: "#bc3fbc",
-        cyan: "#11a8cd",
-        white: "#e5e5e5",
-        brightBlack: "#666666",
-        brightRed: "#f14c4c",
-        brightGreen: "#23d18b",
-        brightYellow: "#f5f543",
-        brightBlue: "#3b8eea",
-        brightMagenta: "#d670d6",
-        brightCyan: "#29b8db",
-        brightWhite: "#ffffff",
-      },
-    });
-
-    const fitAddon = new FitAddon();
-    xterm.loadAddon(fitAddon);
-    xterm.open(tab.containerEl);
+    const { xterm, fitAddon, cols, rows } = createTerminalInstance(tab.containerEl);
     fitAddon.fit();
     xterm.focus();
-
-    const dims = fitAddon.proposeDimensions();
-    const cols = dims?.cols ?? 80;
-    const rows = dims?.rows ?? 24;
 
     const session = new TerminalSession(this.pluginDir, spawnConfig, cols, rows);
 
@@ -596,58 +464,13 @@ export class TerminalView extends ItemView {
       })
     );
 
-    let restartPasteLock = false;
-    xterm.attachCustomKeyEventHandler((event: KeyboardEvent) => {
-      if (event.type === "keydown") {
-        // Ctrl+C copy
-        if (event.ctrlKey && event.key === "c" && !event.shiftKey && xterm.hasSelection()) {
-          navigator.clipboard.writeText(xterm.getSelection());
-          return false;
-        }
-        // Ctrl+V paste
-        if (event.ctrlKey && event.key === "v" && !event.shiftKey) {
-          if (restartPasteLock) return false;
-          restartPasteLock = true;
-          navigator.clipboard.readText().then((text) => {
-            if (text) session.write(text);
-            setTimeout(() => { restartPasteLock = false; }, 300);
-          }).catch(() => { restartPasteLock = false; });
-          return false;
-        }
-      }
-      return true;
-    });
-
-    // Also block xterm's native paste event to prevent double paste
-    xterm.element?.addEventListener("paste", (e: ClipboardEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (restartPasteLock) return;
-      restartPasteLock = true;
-      const text = e.clipboardData?.getData("text");
-      if (text) session.write(text);
-      setTimeout(() => { restartPasteLock = false; }, 300);
-    }, true);
-
-    // Right-click paste from clipboard
-    tab.containerEl.addEventListener("contextmenu", (e: MouseEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      xterm.focus();
-      navigator.clipboard.readText().then((text) => {
-        if (text) {
-          session.write(text);
-        }
-      }).catch((err) => {
-        console.error("[terminal-view] clipboard read failed:", err);
-      });
-    });
+    // Clipboard handlers (Ctrl+C/V, paste, right-click)
+    const clipboardHandlers = attachClipboardHandlers(xterm, session, tab.containerEl);
+    tab.disposables.push(clipboardHandlers);
 
     tab.resizeObserver = new ResizeObserver(() => {
       if (this.activeTabId === tab.id) {
-        fitAddon.fit();
-        const d = fitAddon.proposeDimensions();
-        if (d) session.resize(d.cols, d.rows);
+        fitAndResize(fitAddon, session);
       }
     });
     tab.resizeObserver.observe(tab.containerEl);
@@ -658,9 +481,7 @@ export class TerminalView extends ItemView {
 
     setTimeout(() => {
       if (this.activeTabId === tab.id) {
-        fitAddon.fit();
-        const d = fitAddon.proposeDimensions();
-        if (d) session.resize(d.cols, d.rows);
+        fitAndResize(fitAddon, session);
       }
     }, 200);
   }

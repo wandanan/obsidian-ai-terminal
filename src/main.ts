@@ -1,22 +1,13 @@
 import { FileSystemAdapter, MarkdownView, Notice, Plugin, TFile, addIcon, WorkspaceLeaf } from "obsidian";
-import { join } from "node:path";
-import { assertDesktopOnly } from "./platform";
-import { streamingExtension, triggerAnimationEffect } from "./streaming-extension";
-import { TERMINAL_VIEW_TYPE, TerminalView } from "./terminal-view";
+import { assertDesktopOnly } from "./core/platform";
+import { projectDirOf } from "./utils";
+import { streamingExtension, triggerAnimationEffect } from "./streaming/streaming-extension";
+import { TERMINAL_VIEW_TYPE, TerminalView } from "./terminal/terminal-view";
 import { UI_MODE_VIEW_TYPE, UIModeView } from "./ui-mode/UIModeView";
+import { type AIPluginSettings, DEFAULT_SETTINGS, AISettingTab } from "./settings";
 
 // Add icon for UI mode
 addIcon("bot", `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>`);
-
-interface AIPluginSettings {
-  defaultMode: 'terminal' | 'ui';
-  preferredTool: string;
-}
-
-const DEFAULT_SETTINGS: AIPluginSettings = {
-  defaultMode: 'terminal',
-  preferredTool: 'claude',
-};
 
 export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
   settings: AIPluginSettings;
@@ -127,19 +118,6 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
     });
   }
 
-  private buildSpawnConfig(cwd: string) {
-    const isWin = process.platform === 'win32';
-    return {
-      shellPath: isWin ? 'powershell.exe' : (process.env.SHELL || '/bin/bash'),
-      shellArgs: isWin ? ['-NoLogo'] : [],
-      cwd,
-      env: {
-        ...process.env,
-        TERM: 'xterm-256color',
-      },
-    };
-  }
-
   private getVaultPath(): string {
     const adapter = this.app.vault.adapter;
     if (adapter instanceof FileSystemAdapter) {
@@ -229,63 +207,5 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
 
   async saveSettings() {
     await this.saveData(this.settings);
-  }
-}
-
-/**
- * Get the first-level subdirectory under vaultRoot for a file.
- */
-export function projectDirOf(vaultRoot: string, file: { path: string } | null): string {
-  if (!file) return vaultRoot;
-  const segments = file.path.split("/");
-  if (segments.length > 1) {
-    return join(vaultRoot, segments[0]);
-  }
-  return vaultRoot;
-}
-
-// Settings Tab
-import { App, PluginSettingTab, Setting } from "obsidian";
-
-class AISettingTab extends PluginSettingTab {
-  plugin: EmbeddedTerminalRehearsalPlugin;
-
-  constructor(app: App, plugin: EmbeddedTerminalRehearsalPlugin) {
-    super(app, plugin);
-    this.plugin = plugin;
-  }
-
-  display(): void {
-    const { containerEl } = this;
-    containerEl.empty();
-
-    containerEl.createEl('h2', { text: 'AI Terminal Settings' });
-
-    new Setting(containerEl)
-      .setName('Default Mode')
-      .setDesc('Choose which mode opens when clicking the ribbon icon')
-      .addDropdown(dropdown =>
-        dropdown
-          .addOption('terminal', 'Terminal Mode')
-          .addOption('ui', 'UI Mode (Chat)')
-          .setValue(this.plugin.settings.defaultMode)
-          .onChange(async (value) => {
-            this.plugin.settings.defaultMode = value as 'terminal' | 'ui';
-            await this.plugin.saveSettings();
-          })
-      );
-
-    new Setting(containerEl)
-      .setName('Preferred AI Tool')
-      .setDesc('Used for UI mode display name')
-      .addText(text =>
-        text
-          .setPlaceholder('claude')
-          .setValue(this.plugin.settings.preferredTool)
-          .onChange(async (value) => {
-            this.plugin.settings.preferredTool = value;
-            await this.plugin.saveSettings();
-          })
-      );
   }
 }
