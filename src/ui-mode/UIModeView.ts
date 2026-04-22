@@ -670,6 +670,9 @@ export class UIModeView extends ItemView {
     // 转义剩余 HTML
     html = this.escapeHtml(html);
 
+    // 处理表格（必须在换行前）
+    html = this.renderTables(html);
+
     // 引用块
     html = html.replace(/^&gt; (.+)$/gm, '<blockquote class="md-blockquote">$1</blockquote>');
 
@@ -695,8 +698,8 @@ export class UIModeView extends ItemView {
     // 无序列表
     html = html.replace(/^(\s*)[-*] (.+)$/gm, '<div class="md-list-item"><span class="md-list-bullet">&#8226;</span> $2</div>');
 
-    // 有序列表
-    html = html.replace(/^(\s*)\d+\. (.+)$/gm, '<div class="md-list-item"><span class="md-list-num">1.</span> $2</div>');
+    // 有序列表（保留实际序号）
+    html = html.replace(/^(\s*)(\d+)\. (.+)$/gm, '<div class="md-list-item"><span class="md-list-num">$2.</span> $3</div>');
 
     // 分隔线
     html = html.replace(/^---+/gm, '<div class="md-hr"></div>');
@@ -712,6 +715,41 @@ export class UIModeView extends ItemView {
     return html;
   }
 
+  private renderTables(html: string): string {
+    // 匹配以 | 开头和结尾的连续行
+    return html.replace(/((?:\s*\|[^\n]*\|\n?)+)/g, (match) => {
+      const rows = match.trim().split('\n').map(r => r.trim()).filter(r => r);
+      if (rows.length < 2) return match;
+
+      // 检查是否有分隔行 (| --- | --- |)
+      const separatorIndex = rows.findIndex(r => {
+        const stripped = r.replace(/^\|/, '').replace(/\|$/, '').trim();
+        return /^[\s|:-]*-[\s|:-]*$/.test(stripped);
+      });
+      if (separatorIndex === -1) return match; // 没有分隔行，不是表格
+
+      let out = '<table class="md-table">';
+      let isHeader = true;
+      for (let i = 0; i < rows.length; i++) {
+        if (i === separatorIndex) {
+          isHeader = false;
+          continue;
+        }
+        const row = rows[i];
+        const cells = row.split('|').map(c => c.trim()).filter((c, idx, arr) => {
+          if ((idx === 0 || idx === arr.length - 1) && c === '') return false;
+          return true;
+        });
+        if (cells.length === 0) continue;
+        const tag = isHeader ? 'th' : 'td';
+        out += `<tr>${cells.map(c => `<${tag}>${c}</${tag}>`).join('')}</tr>`;
+        isHeader = false;
+      }
+      out += '</table>';
+      return out;
+    });
+  }
+
   private escapeHtml(text: string): string {
     return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
@@ -719,9 +757,10 @@ export class UIModeView extends ItemView {
   // ─── Styles ───
 
   private loadStyles(): void {
+    const doc = this.contentEl.ownerDocument || document;
     const id = "ai-terminal-ui-styles";
-    if (document.getElementById(id)) return;
-    const style = document.createElement("style");
+    if (doc.getElementById(id)) return;
+    const style = doc.createElement("style");
     style.id = id;
     style.textContent = `
 /* ═══ Core Layout ═══ */
@@ -1447,6 +1486,6 @@ export class UIModeView extends ItemView {
   gap: 6px;
 }
 `;
-    document.head.appendChild(style);
+    doc.head.appendChild(style);
   }
 }

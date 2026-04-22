@@ -43,8 +43,9 @@ await esbuild.build({
 fs.copyFileSync("src/pty-bridge.js", "pty-bridge.js");
 console.log("  pty-bridge.js  copied");
 
-// Build styles.css: concatenate xterm.css + plugin styles
+// Build styles.css: concatenate xterm.css + plugin styles + ui-mode styles
 const xtermCss = fs.readFileSync("node_modules/@xterm/xterm/css/xterm.css", "utf8");
 const pluginCss = fs.readFileSync("styles.css", "utf8");
-fs.writeFileSync("styles-out.css", xtermCss + "\n" + pluginCss);
-console.log("  styles-out.css  built (@xterm/xterm v6 CSS + plugin styles)");
+const uiModeCss = fs.readFileSync("src/ui-mode/styles.css", "utf8");
+fs.writeFileSync("styles-out.css", xtermCss + "\n" + pluginCss + "\n" + uiModeCss);
+console.log("  styles-out.css  built (@xterm/xterm v6 CSS + plugin styles + ui-mode styles)");
