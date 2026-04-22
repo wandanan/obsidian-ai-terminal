@@ -281,6 +281,7 @@ export class UIModeView extends ItemView {
       }
       case "content_block_delta": {
         if (!this.streamingState) break;
+        if (!this._statusBarEl) this.startStatusTracking();
         const delta = e.delta;
         if ("type" in delta) {
           if (delta.type === "text_delta") {

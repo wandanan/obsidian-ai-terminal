@@ -2,7 +2,11 @@
 
 export function loadStyles(doc: Document): void {
   const id = "ai-terminal-ui-styles";
-  if (doc.getElementById(id)) return;
+  const existing = doc.getElementById(id) as HTMLStyleElement | null;
+  if (existing) {
+    existing.textContent = CSS_CONTENT;
+    return;
+  }
   const style = doc.createElement("style");
   style.id = id;
   style.textContent = CSS_CONTENT;
