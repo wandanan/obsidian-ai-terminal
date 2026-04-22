@@ -92,13 +92,14 @@ export function renderMarkdown(text: string): string {
   // 分隔线
   html = html.replace(/^---+/gm, '<div class="md-hr"></div>');
 
-  // 恢复代码块
+  // 换行：单个换行 → <br>，连续换行 → 紧凑段落间隙
+  html = html.replace(/\n/g, "<br>");
+  html = html.replace(/(?:<br>){2,}/g, '<div class="md-para-gap"></div>');
+
+  // 恢复代码块（必须在换行处理之后，避免破坏代码块内部格式）
   for (const { placeholder, html: blockHtml } of codeBlocks) {
     html = html.replace(placeholder, blockHtml);
   }
-
-  // 换行
-  html = html.replace(/\n/g, "<br>");
 
   return html;
 }
