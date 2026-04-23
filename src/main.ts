@@ -114,6 +114,7 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
     return new UIModeView(leaf, {
       toolName: this.settings.preferredTool,
       cwd: this.initialCwd || this.getVaultPath(),
+      pluginDir: this.pluginDir,
       onSwitchToTerminal: () => this.switchToTerminalView(),
     });
   }

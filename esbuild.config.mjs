@@ -36,8 +36,36 @@ await esbuild.build({
   sourcemap: production ? false : "inline",
   minify: production,
   outfile: "main.js",
-  logLevel: "info"
+  logLevel: "info",
+  // define removed — post-build patch handles import.meta.url in bundled SDK
 });
+
+// Post-build patch: fix import.meta.url in bundled ESM->CJS SDK code
+// esbuild replaces import.meta with an empty object {}, causing fileURLToPath(undefined) to crash.
+// We locate all `fileURLToPath(XXX.url)` calls and patch the corresponding `XXX={}` assignment.
+{
+  let mainJs = fs.readFileSync("main.js", "utf8");
+  const regex = /fileURLToPath\)\(([a-zA-Z_$][a-zA-Z0-9_$]*)\.url\)/g;
+  const varsToPatch = new Set();
+  let m;
+  while ((m = regex.exec(mainJs)) !== null) {
+    varsToPatch.add(m[1]);
+  }
+  for (const varName of varsToPatch) {
+    const firstUsage = mainJs.indexOf(`fileURLToPath)(${varName}.url)`);
+    if (firstUsage === -1) continue;
+    const before = mainJs.slice(0, firstUsage);
+    const assignRe = new RegExp(`(var\\s+)?${varName}\\s*=\\s*\\{\\}`);
+    const assignMatch = before.match(assignRe);
+    if (assignMatch) {
+      const oldAssign = assignMatch[0];
+      const newAssign = oldAssign.replace("{}", '{url:require("url").pathToFileURL(__filename).href}');
+      mainJs = mainJs.replace(oldAssign, newAssign);
+      console.log(`  patched import.meta.url fallback for variable: ${varName}`);
+    }
+  }
+  fs.writeFileSync("main.js", mainJs);
+}
 
 // Copy the PTY bridge script to the output directory
 fs.copyFileSync("src/pty-bridge.js", "pty-bridge.js");

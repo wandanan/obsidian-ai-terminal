@@ -37,33 +37,79 @@ copyDirectory("node_modules/node-pty", "node_modules/node-pty");
 
 console.log(`Staged plugin at: ${pluginRoot}`);
 
-// Sync to Obsidian plugins directory
-const vaultRoot = path.resolve(projectRoot, "..");
-const obsidianPluginDir = path.join(vaultRoot, ".obsidian", "plugins", "obsidian-ai-terminal");
-
-fs.mkdirSync(obsidianPluginDir, { recursive: true });
-
-// Copy everything except node_modules (native modules may be locked by running plugin)
-for (const entry of fs.readdirSync(pluginRoot)) {
-  if (entry === "node_modules") continue;
-  fs.cpSync(path.join(pluginRoot, entry), path.join(obsidianPluginDir, entry), { recursive: true, force: true });
-}
-// Sync node_modules/node-pty (skip locked native files gracefully)
-const ptySrc = path.join(pluginRoot, "node_modules", "node-pty");
-const ptyDst = path.join(obsidianPluginDir, "node_modules", "node-pty");
-fs.mkdirSync(ptyDst, { recursive: true });
-function syncDir(src, dst) {
-  for (const entry of fs.readdirSync(src)) {
-    const srcPath = path.join(src, entry);
-    const dstPath = path.join(dst, entry);
-    const stat = fs.statSync(srcPath);
-    if (stat.isDirectory()) {
-      fs.mkdirSync(dstPath, { recursive: true });
-      syncDir(srcPath, dstPath);
-    } else {
-      try { fs.copyFileSync(srcPath, dstPath); } catch { /* skip locked native files */ }
-    }
+// Copy Anthropic SDK native binary packages (required by @anthropic-ai/claude-agent-sdk at runtime)
+const sdkNativePackages = [
+  "@anthropic-ai/claude-agent-sdk-win32-x64",
+  "@anthropic-ai/claude-agent-sdk-win32-arm64",
+  "@anthropic-ai/claude-agent-sdk-darwin-x64",
+  "@anthropic-ai/claude-agent-sdk-darwin-arm64",
+  "@anthropic-ai/claude-agent-sdk-linux-x64",
+  "@anthropic-ai/claude-agent-sdk-linux-arm64",
+];
+for (const pkgName of sdkNativePackages) {
+  const srcPkg = path.join(projectRoot, "node_modules", pkgName);
+  const dstPkg = path.join(pluginRoot, "node_modules", pkgName);
+  if (fs.existsSync(srcPkg)) {
+    fs.mkdirSync(dstPkg, { recursive: true });
+    fs.cpSync(srcPkg, dstPkg, { recursive: true });
+    console.log(`  copied native binary package: ${pkgName}`);
   }
 }
-syncDir(ptySrc, ptyDst);
-console.log(`Synced to Obsidian: ${obsidianPluginDir}`);
+
+// Determine possible vault roots: parent of project, or project itself
+const possibleVaultRoots = [
+  path.resolve(projectRoot, ".."),   // project is inside vault
+  projectRoot,                       // project itself is the vault
+];
+
+function syncToVault(vaultRoot) {
+  const obsidianPluginDir = path.join(vaultRoot, ".obsidian", "plugins", "obsidian-ai-terminal");
+  fs.mkdirSync(obsidianPluginDir, { recursive: true });
+
+  // Copy everything except node_modules (native modules may be locked by running plugin)
+  for (const entry of fs.readdirSync(pluginRoot)) {
+    if (entry === "node_modules") continue;
+    fs.cpSync(path.join(pluginRoot, entry), path.join(obsidianPluginDir, entry), { recursive: true, force: true });
+  }
+
+  // Sync node_modules/node-pty (skip locked native files gracefully)
+  const ptySrc = path.join(pluginRoot, "node_modules", "node-pty");
+  const ptyDst = path.join(obsidianPluginDir, "node_modules", "node-pty");
+  fs.mkdirSync(ptyDst, { recursive: true });
+  function syncDir(src, dst) {
+    for (const entry of fs.readdirSync(src)) {
+      const srcPath = path.join(src, entry);
+      const dstPath = path.join(dst, entry);
+      const stat = fs.statSync(srcPath);
+      if (stat.isDirectory()) {
+        fs.mkdirSync(dstPath, { recursive: true });
+        syncDir(srcPath, dstPath);
+      } else {
+        try { fs.copyFileSync(srcPath, dstPath); } catch { /* skip locked native files */ }
+      }
+    }
+  }
+  syncDir(ptySrc, ptyDst);
+
+  // Sync Anthropic SDK native binary packages
+  const sdkModulesDir = path.join(pluginRoot, "node_modules", "@anthropic-ai");
+  const obsidianSdkModulesDir = path.join(obsidianPluginDir, "node_modules", "@anthropic-ai");
+  if (fs.existsSync(sdkModulesDir)) {
+    fs.mkdirSync(obsidianSdkModulesDir, { recursive: true });
+    for (const entry of fs.readdirSync(sdkModulesDir)) {
+      if (entry.startsWith("claude-agent-sdk-")) {
+        const dstPkg = path.join(obsidianSdkModulesDir, entry);
+        fs.mkdirSync(dstPkg, { recursive: true });
+        syncDir(path.join(sdkModulesDir, entry), dstPkg);
+        console.log(`  synced native binary package to Obsidian: ${entry}`);
+      }
+    }
+  }
+
+  console.log(`Synced to Obsidian vault: ${obsidianPluginDir}`);
+  return obsidianPluginDir;
+}
+
+for (const vaultRoot of possibleVaultRoots) {
+  syncToVault(vaultRoot);
+}
