@@ -6,7 +6,7 @@
 
 | 已完成 | 进行中 | 待开始 | 总计 |
 |--------|--------|--------|------|
-| 4 | 0 | 3 | 7 |
+| 5 | 0 | 2 | 7 |
 
 ## 任务状态
 
@@ -16,7 +16,7 @@
 | A02 | ClaudeSDKProvider detach/reattach | ✅ PASS | test-reports/A02-claude-sdk-detach.md |
 | A03 | Settings 扩展 | ✅ PASS | test-reports/A03-settings-extension.md |
 | A04 | TerminalView Registry 集成 | ✅ PASS | test-reports/A04-terminal-registry.md |
-| A05 | 独立 cwd 连线 | ⬜ 待开始 (blocked by A04) | — |
+| A05 | 独立 cwd 连线 | ✅ PASS | test-reports/A05-independent-cwd.md |
 | A06 | UIModeView 多 Tab 重构 | ⬜ 待开始 | — |
 | A07 | 最近对话 + Tab 重命名 | ⬜ 待开始 | — |
 

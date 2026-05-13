@@ -18,6 +18,9 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
   private animatedFiles = new Set<string>();
 
   async onload(): Promise<void> {
+    // Initialize SessionRegistry before view registration
+    SessionRegistry.getInstance();
+
     // Load settings
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
 
@@ -112,11 +115,13 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
   }
 
   private createUIModeView(leaf: WorkspaceLeaf): UIModeView {
+    const cwd = this.settings.uiCwd || this.getVaultPath();
     return new UIModeView(leaf, {
       toolName: this.settings.preferredTool,
-      cwd: this.initialCwd || this.getVaultPath(),
+      cwd: cwd,
       pluginDir: this.pluginDir,
       onSwitchToTerminal: () => this.switchToTerminalView(),
+      registry: SessionRegistry.getInstance(),
     });
   }
 
@@ -135,8 +140,11 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
   }
 
   private async activateTerminalView(): Promise<void> {
-    // Close UI view if open
-    this.app.workspace.detachLeavesOfType(UI_MODE_VIEW_TYPE);
+    // First-time terminal cwd initialization
+    if (!this.settings.terminalCwd) {
+      this.settings.terminalCwd = this.initialCwd || this.getVaultPath();
+      await this.saveSettings();
+    }
 
     const existingLeaf = this.app.workspace.getLeavesOfType(TERMINAL_VIEW_TYPE)[0];
     if (existingLeaf) {
@@ -149,8 +157,11 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
   }
 
   private async activateUIView(): Promise<void> {
-    // Close terminal view if open (optional - can have both)
-    // this.app.workspace.detachLeavesOfType(TERMINAL_VIEW_TYPE);
+    // First-time UI mode cwd initialization
+    if (!this.settings.uiCwd) {
+      this.settings.uiCwd = this.initialCwd || this.getVaultPath();
+      await this.saveSettings();
+    }
 
     const existingLeaf = this.app.workspace.getLeavesOfType(UI_MODE_VIEW_TYPE)[0];
     if (existingLeaf) {
@@ -203,6 +214,7 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
   }
 
   async onunload(): Promise<void> {
+    SessionRegistry.getInstance().disposeAll();
     this.app.workspace.detachLeavesOfType(TERMINAL_VIEW_TYPE);
     this.app.workspace.detachLeavesOfType(UI_MODE_VIEW_TYPE);
   }

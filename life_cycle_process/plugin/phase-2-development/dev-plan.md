@@ -216,7 +216,7 @@ interface ConversationMeta {
 
 ---
 
-### A05 — 独立 cwd 连线 (依赖 A03, A04)
+### A05 — 独立 cwd 连线 (依赖 A03, A04) ✅
 
 | 项目 | 内容 |
 |------|------|

@@ -37,6 +37,7 @@ import {
 } from "./ui-components";
 import { svgLock } from "./ui-icons";
 import { escapeHtml } from "./ui-markdown";
+import { SessionRegistry } from "../core/session-registry";
 
 export const UI_MODE_VIEW_TYPE = "ai-terminal-ui-mode";
 
@@ -45,6 +46,7 @@ interface UIModeOptions {
   cwd: string;
   pluginDir: string;
   onSwitchToTerminal: () => void;
+  registry: SessionRegistry;
 }
 
 interface StreamingState {
