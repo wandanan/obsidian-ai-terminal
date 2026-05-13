@@ -2,13 +2,13 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { FileSystemAdapter, ItemView, Notice, WorkspaceLeaf } from "obsidian";
 import { basename } from "node:path";
-import { buildSpawnConfig } from "../core/platform";
 import { projectDirOf } from "../utils";
 import { DirSuggestModal } from "./dir-suggest-modal";
 import { TerminalSession } from "./terminal-session";
 import { createTerminalInstance, fitAndResize } from "./terminal-xterm";
 import { attachClipboardHandlers } from "./terminal-clipboard";
 import { UI_MODE_VIEW_TYPE } from "../ui-mode/UIModeView";
+import { SessionRegistry, TerminalSessionEntry } from "../core/session-registry";
 
 export const TERMINAL_VIEW_TYPE = "obsidian-ai-terminal";
 
@@ -37,11 +37,13 @@ export class TerminalView extends ItemView {
   private pluginDir: string;
   private vaultRoot = "";
   private initialCwd = "";
+  private registry: SessionRegistry;
 
-  constructor(leaf: WorkspaceLeaf, pluginDir: string, initialCwd: string) {
+  constructor(leaf: WorkspaceLeaf, pluginDir: string, initialCwd: string, registry: SessionRegistry) {
     super(leaf);
     this.pluginDir = pluginDir;
     this.initialCwd = initialCwd;
+    this.registry = registry;
   }
 
   getViewType(): string {
@@ -132,9 +134,8 @@ export class TerminalView extends ItemView {
       const files = e.dataTransfer.files;
       if (files && files.length > 0) {
         for (let i = 0; i < files.length; i++) {
-          const file = files[i] as File & { path?: string; readonly path?: string };
-          // Electron File object has path property
-          const filePath = (file as unknown as Record<string, string>).path || file.path;
+          const file = files[i] as unknown as Record<string, string>;
+          const filePath = file.path;
           if (filePath) {
             paths.push(filePath);
           }
@@ -212,13 +213,32 @@ export class TerminalView extends ItemView {
       });
     });
 
-    // Open the first terminal using cwd captured before view took focus
-    this.addTerminal(this.initialCwd || this.getCurrentFileDir());
+    // Check registry for existing (detached) terminal sessions to reattach
+    const terminalMetas = this.registry.list("terminal");
+    if (terminalMetas.length > 0) {
+      for (const meta of terminalMetas) {
+        const entry = this.registry.getEntry<TerminalSessionEntry>(meta.id);
+        if (entry && entry.type === "terminal") {
+          this.reattachTerminalTab(entry);
+        }
+      }
+      // Switch to last active tab or the first tab
+      const lastActiveId = this.registry.getLastActiveEntryId("terminal");
+      if (lastActiveId && this.tabs.find((t) => t.id === lastActiveId)) {
+        this.switchToTab(lastActiveId);
+      } else if (this.tabs.length > 0) {
+        this.switchToTab(this.tabs[0].id);
+      }
+    } else {
+      // Open the first terminal using cwd captured before view took focus
+      this.addTerminal(this.initialCwd || this.getCurrentFileDir());
+    }
   }
 
   async onClose(): Promise<void> {
     for (const tab of this.tabs) {
-      this.disposeTab(tab);
+      this.registry.detach(tab.id);
+      this.cleanupTabDOM(tab);
     }
     this.tabs = [];
     this.activeTabId = null;
@@ -231,6 +251,108 @@ export class TerminalView extends ItemView {
   /** Detect the first-level project directory of the currently active file. */
   private getCurrentFileDir(): string {
     return projectDirOf(this.vaultRoot, this.app.workspace.getActiveFile());
+  }
+
+  /** Re-attach an existing (detached) terminal session with new xterm DOM. */
+  private reattachTerminalTab(entry: TerminalSessionEntry): void {
+    if (!this.surfaceEl || !this.statusEl || !this.warningEl || !this.tabBarEl) {
+      return;
+    }
+
+    const id = entry.id;
+    const tabCwd = entry.cwd;
+
+    try {
+      // Container for this tab's xterm
+      const containerEl = this.surfaceEl.createDiv({ cls: "ai-terminal-tab-container" });
+      containerEl.style.display = "none";
+
+      const { xterm, fitAddon } = createTerminalInstance(containerEl);
+
+      const disposables: { dispose(): void }[] = [];
+
+      disposables.push(
+        xterm.onData((data) => { entry.session.write(data); })
+      );
+      disposables.push(
+        entry.session.onData((data) => { xterm.write(data); })
+      );
+      disposables.push(
+        entry.session.onExit((message) => {
+          if (this.activeTabId === id) {
+            this.statusEl?.setText(message);
+          }
+          xterm.writeln(`\r\n${message}`);
+        })
+      );
+
+      // Clipboard handlers (Ctrl+C/V, paste, right-click)
+      const clipboardHandlers = attachClipboardHandlers(xterm, entry.session, containerEl);
+      disposables.push(clipboardHandlers);
+
+      // Per-tab resize observer
+      const resizeObserver = new ResizeObserver(() => {
+        if (this.activeTabId === id) {
+          fitAndResize(fitAddon, entry.session);
+        }
+      });
+      resizeObserver.observe(containerEl);
+
+      // Tab button in tab bar (insert before "+" button)
+      const tabBtnEl = this.tabBarEl.createDiv({ cls: "terminal-tab-btn", attr: { "data-tab-id": id } });
+      const tabLabel = tabBtnEl.createSpan({ text: basename(tabCwd) });
+      tabLabel.title = tabCwd;
+      const closeBtnEl = tabBtnEl.createEl("button", {
+        cls: "terminal-tab-close",
+        attr: { type: "button" },
+      });
+      closeBtnEl.textContent = "×";
+      closeBtnEl.title = "Close terminal";
+      closeBtnEl.addEventListener("click", (e: MouseEvent) => {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        this.closeTab(id);
+      });
+      tabBtnEl.addEventListener("click", () => {
+        this.switchToTab(id);
+      });
+
+      // Insert tab button before the "+" button
+      const plusBtn = this.tabBarEl.querySelector(".ai-terminal-newtab-btn");
+      if (plusBtn) {
+        this.tabBarEl.insertBefore(tabBtnEl, plusBtn);
+      } else {
+        this.tabBarEl.appendChild(tabBtnEl);
+      }
+
+      const tab: TerminalTab = {
+        id,
+        cwd: tabCwd,
+        session: entry.session,
+        xterm,
+        fitAddon,
+        containerEl,
+        disposables,
+        resizeObserver,
+        tabBtnEl,
+        closeBtnEl,
+      };
+
+      this.tabs.push(tab);
+
+      // Delayed refit
+      setTimeout(() => {
+        if (this.activeTabId === id) {
+          fitAndResize(fitAddon, entry.session);
+        }
+      }, 200);
+
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.warningEl?.setText(message);
+      this.statusEl?.setText("terminal reattach failed");
+      new Notice(`Embedded terminal reattach failed: ${message}`);
+    }
   }
 
   private async addTerminal(cwd: string): Promise<void> {
@@ -246,10 +368,9 @@ export class TerminalView extends ItemView {
       const containerEl = this.surfaceEl.createDiv({ cls: "ai-terminal-tab-container" });
       containerEl.style.display = "none";
 
-      const spawnConfig = buildSpawnConfig(tabCwd);
-
       const { xterm, fitAddon, cols, rows } = createTerminalInstance(containerEl);
-      const session = new TerminalSession(this.pluginDir, spawnConfig, cols, rows);
+      const entry = this.registry.createTerminal(id, tabCwd, this.pluginDir, cols, rows);
+      const session = entry.session;
 
       const disposables: { dispose(): void }[] = [];
 
@@ -288,7 +409,7 @@ export class TerminalView extends ItemView {
         cls: "terminal-tab-close",
         attr: { type: "button" },
       });
-      closeBtnEl.textContent = "\u00d7";
+      closeBtnEl.textContent = "×";
       closeBtnEl.title = "Close terminal";
       closeBtnEl.addEventListener("click", (e: MouseEvent) => {
         e.stopImmediatePropagation();
@@ -374,7 +495,8 @@ export class TerminalView extends ItemView {
     if (idx === -1) return;
 
     const tab = this.tabs[idx];
-    this.disposeTab(tab);
+    this.registry.dispose(id);
+    this.cleanupTabDOM(tab);
     this.tabs.splice(idx, 1);
 
     if (this.activeTabId === id) {
@@ -389,10 +511,10 @@ export class TerminalView extends ItemView {
     }
   }
 
-  private disposeTab(tab: TerminalTab): void {
+  /** Clean up DOM elements and listeners without destroying the session. */
+  private cleanupTabDOM(tab: TerminalTab): void {
     tab.disposables.forEach((d) => d.dispose());
     tab.resizeObserver.disconnect();
-    tab.session.dispose();
     tab.fitAddon.dispose();
     tab.xterm.dispose();
     tab.containerEl.remove();
@@ -414,7 +536,7 @@ export class TerminalView extends ItemView {
           const label = tab.tabBtnEl.querySelector("span:first-child");
           if (label) {
             label.textContent = basename(chosenPath);
-            label.title = chosenPath;
+            (label as HTMLElement).title = chosenPath;
           }
           // Update workspace tooltip
           if (this.cwdButtonEl) {
@@ -435,19 +557,19 @@ export class TerminalView extends ItemView {
     tab.disposables.forEach((d) => d.dispose());
     tab.disposables.length = 0;
     tab.resizeObserver.disconnect();
-    tab.session.dispose();
     tab.fitAddon.dispose();
     tab.xterm.dispose();
     tab.containerEl.empty();
 
-    // Rebuild session & xterm in the same container
-    const spawnConfig = buildSpawnConfig(tab.cwd);
+    // Dispose old session via registry
+    this.registry.dispose(tab.id);
 
+    // Rebuild xterm & session in the same container
     const { xterm, fitAddon, cols, rows } = createTerminalInstance(tab.containerEl);
-    fitAddon.fit();
-    xterm.focus();
 
-    const session = new TerminalSession(this.pluginDir, spawnConfig, cols, rows);
+    // Create new session via registry
+    const entry = this.registry.createTerminal(tab.id, tab.cwd, this.pluginDir, cols, rows);
+    const session = entry.session;
 
     tab.xterm = xterm;
     tab.fitAddon = fitAddon;
@@ -487,21 +609,12 @@ export class TerminalView extends ItemView {
   }
 
   private async switchToUIMode(): Promise<void> {
-    // Get current active tab's info before switching
-    const activeTab = this.getActiveTab();
-    const currentCwd = activeTab?.cwd || this.vaultRoot || this.initialCwd;
-
-    // Close this terminal view
     const leaf = this.leaf;
 
     // Switch to UI mode view
     await leaf.setViewState({
       type: UI_MODE_VIEW_TYPE,
       active: true,
-      // Pass context through state
-      state: {
-        initialCwd: currentCwd,
-      }
     });
   }
 }

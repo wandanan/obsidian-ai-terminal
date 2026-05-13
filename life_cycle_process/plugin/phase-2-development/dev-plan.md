@@ -191,7 +191,7 @@ interface ConversationMeta {
 
 ---
 
-### A04 — TerminalView Registry 集成 (依赖 A01)
+### A04 — TerminalView Registry 集成 (依赖 A01) ✅
 
 | 项目 | 内容 |
 |------|------|

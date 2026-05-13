@@ -5,6 +5,7 @@ import { streamingExtension, triggerAnimationEffect } from "./streaming/streamin
 import { TERMINAL_VIEW_TYPE, TerminalView } from "./terminal/terminal-view";
 import { UI_MODE_VIEW_TYPE, UIModeView } from "./ui-mode/UIModeView";
 import { type AIPluginSettings, DEFAULT_SETTINGS, AISettingTab } from "./settings";
+import { SessionRegistry } from "./core/session-registry";
 
 // Add icon for UI mode
 addIcon("bot", `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>`);
@@ -37,7 +38,7 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
     // Register Terminal View (existing)
     this.registerView(
       TERMINAL_VIEW_TYPE,
-      (leaf) => new TerminalView(leaf, this.pluginDir, this.initialCwd)
+      (leaf) => new TerminalView(leaf, this.pluginDir, this.initialCwd, SessionRegistry.getInstance())
     );
 
     // Register UI Mode View (new)
