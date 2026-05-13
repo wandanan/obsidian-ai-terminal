@@ -1,0 +1,288 @@
+import { TerminalSession } from "../terminal/terminal-session";
+import { ClaudeSDKProvider } from "../ui-mode/ClaudeSDKProvider";
+import type { ClaudeStreamCallbacks } from "../ui-mode/claude-types";
+import type { TerminalSpawnConfig } from "./types";
+
+// ── Public Types ──
+
+export interface TerminalSessionEntry {
+  id: string;
+  type: "terminal";
+  cwd: string;
+  session: TerminalSession;
+  createdAt: number;
+  lastActivityAt: number;
+}
+
+export interface UISessionEntry {
+  id: string;
+  type: "ui";
+  cwd: string;
+  client: ClaudeSDKProvider;
+  sessionId: string | null;
+  createdAt: number;
+  lastActivityAt: number;
+}
+
+export type SessionEntry = TerminalSessionEntry | UISessionEntry;
+
+export interface SessionMeta {
+  id: string;
+  type: "terminal" | "ui";
+  cwd: string;
+  sessionId: string | null;
+  createdAt: number;
+  lastActivityAt: number;
+  title: string;
+}
+
+// ── SessionRegistry ──
+
+export class SessionRegistry {
+  private static instance: SessionRegistry;
+
+  private readonly terminalSessions = new Map<string, TerminalSessionEntry>();
+  private readonly uiSessions = new Map<string, UISessionEntry>();
+  private restoredMetas: SessionMeta[] = [];
+  private readonly detachedIds = new Set<string>();
+  private maxSessions = 10;
+
+  private lastActiveTerminalId: string | null = null;
+  private lastActiveUIId: string | null = null;
+
+  private constructor() {}
+
+  static getInstance(): SessionRegistry {
+    if (!SessionRegistry.instance) {
+      SessionRegistry.instance = new SessionRegistry();
+    }
+    return SessionRegistry.instance;
+  }
+
+  // ── Factory Methods ──
+
+  createTerminal(
+    id: string,
+    cwd: string,
+    pluginDir: string,
+    cols: number,
+    rows: number
+  ): TerminalSessionEntry {
+    this.evictIfNeeded("terminal");
+
+    const isWin = process.platform === "win32";
+    const spawnConfig: TerminalSpawnConfig = {
+      shellPath: isWin ? "powershell.exe" : "/bin/bash",
+      shellArgs: isWin ? [] : ["--login"],
+      cwd,
+      env: { ...process.env } as Record<string, string | undefined>,
+    };
+
+    const session = new TerminalSession(pluginDir, spawnConfig, cols, rows);
+
+    const entry: TerminalSessionEntry = {
+      id,
+      type: "terminal",
+      cwd,
+      session,
+      createdAt: Date.now(),
+      lastActivityAt: Date.now(),
+    };
+
+    this.terminalSessions.set(id, entry);
+    this.detachedIds.delete(id);
+    this.lastActiveTerminalId = id;
+
+    return entry;
+  }
+
+  createUI(
+    id: string,
+    cwd: string,
+    pluginDir: string,
+    callbacks: ClaudeStreamCallbacks
+  ): UISessionEntry {
+    this.evictIfNeeded("ui");
+
+    const client = new ClaudeSDKProvider(cwd, pluginDir, callbacks);
+
+    const entry: UISessionEntry = {
+      id,
+      type: "ui",
+      cwd,
+      client,
+      sessionId: null,
+      createdAt: Date.now(),
+      lastActivityAt: Date.now(),
+    };
+
+    this.uiSessions.set(id, entry);
+    this.detachedIds.delete(id);
+    this.lastActiveUIId = id;
+
+    return entry;
+  }
+
+  // ── Lifecycle ──
+
+  /** Release session without destroying it — called when View closes. */
+  detach(id: string): void {
+    const entry = this.getEntry(id);
+    if (!entry) return;
+
+    entry.lastActivityAt = Date.now();
+    this.detachedIds.add(id);
+
+    if (entry.type === "terminal") {
+      this.lastActiveTerminalId = id;
+    } else {
+      this.lastActiveUIId = id;
+    }
+  }
+
+  /** Get a registered entry by id (returns undefined if not found). */
+  getEntry<T extends SessionEntry = SessionEntry>(
+    id: string
+  ): T | undefined {
+    return (this.terminalSessions.get(id) ??
+      this.uiSessions.get(id)) as T | undefined;
+  }
+
+  /** Destroy a session and remove it from the registry. */
+  dispose(id: string): void {
+    const entry = this.getEntry(id);
+    if (!entry) return;
+
+    if (entry.type === "terminal") {
+      entry.session.dispose();
+      this.terminalSessions.delete(id);
+    } else {
+      entry.client.dispose();
+      this.uiSessions.delete(id);
+    }
+
+    this.detachedIds.delete(id);
+
+    if (this.lastActiveTerminalId === id) {
+      this.lastActiveTerminalId = null;
+    }
+    if (this.lastActiveUIId === id) {
+      this.lastActiveUIId = null;
+    }
+  }
+
+  /** Destroy all sessions and clear the registry. */
+  disposeAll(): void {
+    for (const id of this.terminalSessions.keys()) {
+      this.terminalSessions.get(id)!.session.dispose();
+    }
+    for (const id of this.uiSessions.keys()) {
+      this.uiSessions.get(id)!.client.dispose();
+    }
+
+    this.terminalSessions.clear();
+    this.uiSessions.clear();
+    this.detachedIds.clear();
+    this.restoredMetas = [];
+    this.lastActiveTerminalId = null;
+    this.lastActiveUIId = null;
+  }
+
+  // ── Query ──
+
+  /**
+   * List all active sessions (and restored metadata) as SessionMeta.
+   * Optionally filter by session type.
+   */
+  list(type?: "terminal" | "ui"): SessionMeta[] {
+    const result: SessionMeta[] = [];
+
+    if (!type || type === "terminal") {
+      for (const entry of this.terminalSessions.values()) {
+        result.push(this.toMeta(entry));
+      }
+    }
+
+    if (!type || type === "ui") {
+      for (const entry of this.uiSessions.values()) {
+        result.push(this.toMeta(entry));
+      }
+    }
+
+    // Append restored metadata entries that do not overlap with active ones
+    const activeIds = new Set(result.map((m) => m.id));
+    for (const meta of this.restoredMetas) {
+      if (activeIds.has(meta.id)) continue;
+      if (!type || meta.type === type) {
+        result.push(meta);
+      }
+    }
+
+    return result;
+  }
+
+  /** Get the last active entry id for a given type. */
+  getLastActiveEntryId(type: "terminal" | "ui"): string | null {
+    return type === "terminal"
+      ? this.lastActiveTerminalId
+      : this.lastActiveUIId;
+  }
+
+  // ── Persistence ──
+
+  /** Export serializable metadata list (for writing to data.json). */
+  exportMetaList(): SessionMeta[] {
+    return this.list();
+  }
+
+  /** Restore metadata from persistent storage. Entries will have no session instances. */
+  importMetaList(meta: SessionMeta[]): void {
+    this.restoredMetas = meta.slice();
+  }
+
+  /** Set the maximum number of concurrent sessions per type. */
+  setMaxSessions(max: number): void {
+    this.maxSessions = max;
+  }
+
+  // ── Private ──
+
+  private toMeta(entry: SessionEntry): SessionMeta {
+    const title = entry.cwd.split(/[/\\]/).filter(Boolean).pop() || entry.id;
+    return {
+      id: entry.id,
+      type: entry.type,
+      cwd: entry.cwd,
+      sessionId: entry.type === "ui" ? entry.sessionId : null,
+      createdAt: entry.createdAt,
+      lastActivityAt: entry.lastActivityAt,
+      title,
+    };
+  }
+
+  /**
+   * If the number of sessions of the given type has reached the limit,
+   * dispose the oldest detached session to make room.
+   * If no detached sessions exist, the limit is temporarily relaxed.
+   */
+  private evictIfNeeded(type: "terminal" | "ui"): void {
+    const map =
+      type === "terminal" ? this.terminalSessions : this.uiSessions;
+    if (map.size < this.maxSessions) return;
+
+    let oldestId: string | null = null;
+    let oldestCreatedAt = Infinity;
+
+    for (const [id, entry] of map) {
+      if (this.detachedIds.has(id) && entry.createdAt < oldestCreatedAt) {
+        oldestId = id;
+        oldestCreatedAt = entry.createdAt;
+      }
+    }
+
+    if (oldestId !== null) {
+      this.dispose(oldestId);
+    }
+    // If no detached entries exist, the limit is temporarily relaxed.
+  }
+}
