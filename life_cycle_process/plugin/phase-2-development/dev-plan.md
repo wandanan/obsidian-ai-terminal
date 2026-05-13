@@ -241,7 +241,7 @@ interface ConversationMeta {
 
 ---
 
-### A06 — UIModeView 多 Tab 重构 (依赖 A01, A02, A05)
+### A06 — UIModeView 多 Tab 重构 (依赖 A01, A02, A05) ✅
 
 | 项目 | 内容 |
 |------|------|
