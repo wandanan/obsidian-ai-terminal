@@ -329,7 +329,7 @@ private createTabCallbacks(tabId: string): ClaudeStreamCallbacks {
 
 ---
 
-### A07 — 最近对话 + Tab 重命名 (依赖 A03, A06)
+### A07 — 最近对话 + Tab 重命名 (依赖 A03, A06) ✅
 
 | 项目 | 内容 |
 |------|------|

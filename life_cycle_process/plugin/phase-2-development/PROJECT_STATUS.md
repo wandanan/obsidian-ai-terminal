@@ -6,7 +6,7 @@
 
 | 已完成 | 进行中 | 待开始 | 总计 |
 |--------|--------|--------|------|
-| 6 | 0 | 1 | 7 |
+| 7 | 0 | 0 | 7 |
 
 ## 任务状态
 
@@ -18,15 +18,15 @@
 | A04 | TerminalView Registry 集成 | ✅ PASS | test-reports/A04-terminal-registry.md |
 | A05 | 独立 cwd 连线 | ✅ PASS | test-reports/A05-independent-cwd.md |
 | A06 | UIModeView 多 Tab 重构 | ✅ PASS | test-reports/A06-ui-multi-tab.md |
-| A07 | 最近对话 + Tab 重命名 | ⬜ 待开始 | — |
+| A07 | 最近对话 + Tab 重命名 | ✅ PASS | test-reports/A07-recent-conversations.md |
 
 ## 里程碑
 
 | 阶段 | 任务 | 状态 |
 |------|------|------|
-| Phase 1 | A01, A02, A03 | A01 ✅, A02 ✅, A03 ✅ |
-| Phase 2 | A04, A05 | A04 ✅, A05 ✅ |
-| Phase 3 | A06 | A06 ✅ |
-| Phase 4 | A07 | ⬜ |
+| Phase 1 | A01, A02, A03 | ✅ ✅ ✅ |
+| Phase 2 | A04, A05 | ✅ ✅ |
+| Phase 3 | A06 | ✅ |
+| Phase 4 | A07 | ✅ |
 | Phase 3 | A06 | ⬜ |
 | Phase 4 | A07 | ⬜ |

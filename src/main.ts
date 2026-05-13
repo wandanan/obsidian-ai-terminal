@@ -122,6 +122,12 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
       pluginDir: this.pluginDir,
       onSwitchToTerminal: () => this.switchToTerminalView(),
       registry: SessionRegistry.getInstance(),
+      recentConversations: this.settings.recentConversations,
+      maxConversations: this.settings.maxConversations,
+      onSaveConversations: (convs) => {
+        this.settings.recentConversations = convs;
+        this.saveSettings();
+      },
     });
   }
 

@@ -38,6 +38,7 @@ import {
 import { escapeHtml } from "./ui-markdown";
 import { SessionRegistry } from "../core/session-registry";
 import type { UISessionEntry } from "../core/session-registry";
+import type { ConversationMeta } from "../settings";
 
 export const UI_MODE_VIEW_TYPE = "ai-terminal-ui-mode";
 
@@ -58,6 +59,9 @@ interface UIModeOptions {
   pluginDir: string;
   onSwitchToTerminal: () => void;
   registry: SessionRegistry;
+  recentConversations: ConversationMeta[];
+  maxConversations: number;
+  onSaveConversations: (convs: ConversationMeta[]) => void;
 }
 
 interface StreamingState {
@@ -73,6 +77,12 @@ interface UITab {
   id: string;
   cwd: string;
   client: ClaudeSDKProvider;
+
+  // Metadata
+  title: string;
+  firstMessage: string;
+  createdAt: number;
+  lastActivityAt: number;
 
   // DOM
   containerEl: HTMLDivElement;
@@ -121,6 +131,7 @@ const TAB_BAR_CSS = `
   min-height: 34px;
   gap: 2px;
   flex-shrink: 0;
+  position: relative;
 }
 .ai-terminal-ui-mode .ui-mode-tab-buttons {
   display: flex;
@@ -230,6 +241,172 @@ const TAB_BAR_CSS = `
   flex-direction: column;
   min-height: 0;
 }
+
+/* ═══ Tab Rename Input ═══ */
+.ai-terminal-ui-mode .ui-mode-tab-rename-input {
+  font-size: 12px;
+  padding: 1px 4px;
+  border: 1px solid var(--interactive-accent);
+  border-radius: 3px;
+  background: var(--background-primary);
+  color: var(--text-normal);
+  outline: none;
+  width: 100px;
+  font-family: inherit;
+}
+
+/* ═══ History Panel ═══ */
+.ai-terminal-ui-mode .ui-mode-history-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 999;
+  background: transparent;
+}
+.ai-terminal-ui-mode .ui-mode-history-panel {
+  position: absolute;
+  top: 36px;
+  left: 4px;
+  width: 360px;
+  max-height: 420px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.15);
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.ai-terminal-ui-mode .ui-mode-history-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.ai-terminal-ui-mode .ui-mode-history-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-normal);
+}
+.ai-terminal-ui-mode .ui-mode-history-close {
+  padding: 2px 6px;
+  font-size: 16px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  border-radius: 4px;
+}
+.ai-terminal-ui-mode .ui-mode-history-close:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+.ai-terminal-ui-mode .ui-mode-history-search {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.ai-terminal-ui-mode .ui-mode-history-search input {
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  color: var(--text-normal);
+  font-size: 12px;
+  outline: none;
+  box-sizing: border-box;
+}
+.ai-terminal-ui-mode .ui-mode-history-search input:focus {
+  border-color: var(--interactive-accent);
+}
+.ai-terminal-ui-mode .ui-mode-history-list {
+  flex: 1;
+  overflow-y: auto;
+  max-height: 320px;
+}
+.ai-terminal-ui-mode .ui-mode-history-item {
+  display: flex;
+  align-items: flex-start;
+  padding: 10px 14px;
+  cursor: pointer;
+  border-bottom: 1px solid var(--background-modifier-border);
+  transition: background 0.1s ease;
+  gap: 10px;
+}
+.ai-terminal-ui-mode .ui-mode-history-item:hover {
+  background: var(--background-modifier-hover);
+}
+.ai-terminal-ui-mode .ui-mode-history-item-icon {
+  font-size: 14px;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.ai-terminal-ui-mode .ui-mode-history-item-body {
+  flex: 1;
+  min-width: 0;
+}
+.ai-terminal-ui-mode .ui-mode-history-item-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-normal);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-terminal-ui-mode .ui-mode-history-item-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+  display: flex;
+  gap: 8px;
+}
+.ai-terminal-ui-mode .ui-mode-history-item-cwd {
+  font-family: var(--font-monospace);
+  font-size: 10px;
+  color: var(--text-faint);
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-terminal-ui-mode .ui-mode-history-item-preview {
+  font-size: 11px;
+  color: var(--text-faint);
+  margin-top: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-style: italic;
+}
+.ai-terminal-ui-mode .ui-mode-history-item-delete {
+  padding: 2px 6px;
+  font-size: 14px;
+  border: none;
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+  border-radius: 4px;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 0.1s ease;
+}
+.ai-terminal-ui-mode .ui-mode-history-item:hover .ui-mode-history-item-delete {
+  opacity: 1;
+}
+.ai-terminal-ui-mode .ui-mode-history-item-delete:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-error);
+}
+.ai-terminal-ui-mode .ui-mode-history-empty {
+  padding: 24px;
+  text-align: center;
+  color: var(--text-faint);
+  font-size: 12px;
+}
 `;
 
 // ── UIModeView ──
@@ -240,6 +417,15 @@ export class UIModeView extends ItemView {
   private tabs: UITab[] = [];
   private activeTabId: string | null = null;
   private tabCounter = 0;
+
+  // History panel
+  private historyPanelEl: HTMLDivElement | null = null;
+  private historyPanelOverlay: HTMLElement | null = null;
+
+  // Settings-backed data
+  private recentConversations: ConversationMeta[];
+  private maxConversations: number;
+  private onSaveConversations: (convs: ConversationMeta[]) => void;
 
   // DOM
   private tabBarEl!: HTMLDivElement;
@@ -260,6 +446,9 @@ export class UIModeView extends ItemView {
     super(leaf);
     this.options = options;
     this.registry = options.registry;
+    this.recentConversations = options.recentConversations;
+    this.maxConversations = options.maxConversations;
+    this.onSaveConversations = options.onSaveConversations;
   }
 
   getViewType(): string { return UI_MODE_VIEW_TYPE; }
@@ -312,24 +501,31 @@ export class UIModeView extends ItemView {
   }
 
   async onClose(): Promise<void> {
+    // Persist conversation metadata
+    const tabMetas = this.tabs.map(tab => this.generateConversationMeta(tab));
+    const activeIds = new Set(tabMetas.map(m => m.id));
+    const merged: ConversationMeta[] = [
+      ...tabMetas,
+      ...this.recentConversations.filter(c => !activeIds.has(c.id)),
+    ];
+    merged.sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+    this.onSaveConversations(merged.slice(0, this.maxConversations));
+
+    // Save DOM content and detach sessions
     for (const tab of this.tabs) {
-      // Save DOM content for reattach
       savedTabsContent.set(tab.id, {
         messagesHtml: tab.messagesEl.innerHTML,
         inputValue: tab.inputEl.value,
       });
-
-      // Detach client (nulls callbacks, preserves runLoop)
       tab.client.detach();
-
-      // Detach from registry (marks entry as detached, session keeps running)
       this.registry.detach(tab.id);
-
-      // Remove DOM
       this.cleanupTabDOM(tab);
     }
     this.tabs = [];
     this.activeTabId = null;
+
+    // Close history panel if open
+    this.closeHistoryPanel();
   }
 
   // ─── Tab Bar Rendering ───
@@ -342,6 +538,9 @@ export class UIModeView extends ItemView {
 
     const addBtn = actions.createEl("button", { text: "+", cls: "ui-mode-tab-add" });
     addBtn.addEventListener("click", () => this.addUITab(this.options.cwd));
+
+    const historyBtn = actions.createEl("button", { text: "History", cls: "ui-mode-tab-add" });
+    historyBtn.addEventListener("click", () => this.toggleHistoryPanel());
 
     const cwdBtn = actions.createEl("button", { text: "cwd", cls: "ui-mode-tab-cwd" });
     cwdBtn.addEventListener("click", () => {
@@ -373,15 +572,9 @@ export class UIModeView extends ItemView {
   }
 
   private getTabLabel(id: string): string {
-    // Find tab by id and use cwd-derived label, fall back to id
     const tab = this.tabs.find(t => t.id === id);
-    if (tab) {
-      const parts = tab.cwd.split(/[/\\]/).filter(Boolean);
-      if (parts.length > 0) return parts[parts.length - 1];
-    }
-    // Strip prefix for readability: "ui-tab-1" → "1"
-    const num = id.replace("ui-tab-", "");
-    return `Chat ${num}`;
+    if (tab) return tab.title;
+    return "New Chat";
   }
 
   // ─── Tab DOM Building ───
@@ -430,10 +623,17 @@ export class UIModeView extends ItemView {
     // Tab button
     const { tabBtnEl, closeBtnEl } = this.renderTabButton(id);
 
+    // Double-click to rename
+    tabBtnEl.addEventListener("dblclick", () => this.startTabRename(id));
+
     return {
       id,
       cwd,
       client,
+      title: "New Chat",
+      firstMessage: "",
+      createdAt: Date.now(),
+      lastActivityAt: Date.now(),
       containerEl,
       messagesEl,
       inputEl,
@@ -463,7 +663,7 @@ export class UIModeView extends ItemView {
 
   // ─── Tab Management ───
 
-  addUITab(cwd: string): string {
+  addUITab(cwd: string, resumeSessionId?: string): string {
     const id = `ui-tab-${++this.tabCounter}`;
 
     // Ensure clean message store
@@ -478,9 +678,14 @@ export class UIModeView extends ItemView {
     this.tabs.push(tab);
     this.switchToUITab(id);
 
-    // Start the SDK session
-    addSystemMessage(tab.messagesEl, "正在启动...");
-    entry.client.start();
+    // Start or resume the SDK session
+    if (resumeSessionId) {
+      addSystemMessage(tab.messagesEl, "正在恢复会话...");
+      entry.client.resume(resumeSessionId);
+    } else {
+      addSystemMessage(tab.messagesEl, "正在启动...");
+      entry.client.start();
+    }
 
     return id;
   }
@@ -629,6 +834,9 @@ export class UIModeView extends ItemView {
 
     const text = tab.inputEl.value.trim();
     if (!text || tab.isProcessing) return;
+
+    // Auto-title from first message
+    this.autoTitleFromFirstMessage(tab, text);
 
     addUserMessage(tab.messagesEl, text);
     tab.inputEl.value = "";
@@ -988,6 +1196,7 @@ export class UIModeView extends ItemView {
     this.clearStatusTracking(tab);
     removeWaitingIndicator(tab.messagesEl);
     tab.turnCount++;
+    tab.lastActivityAt = Date.now();
     tab.turnActive = false;
     tab.isProcessing = false;
     tab.deniedTools = [];
@@ -1039,5 +1248,228 @@ export class UIModeView extends ItemView {
     tab.currentToolRowRef.el = null;
     tab.sendBtn.disabled = false;
     if (message) addSystemMessage(tab.messagesEl, message);
+  }
+
+  // ─── Auto Title ───
+
+  private autoTitleFromFirstMessage(tab: UITab, text: string): void {
+    if (tab.turnCount === 0) {
+      tab.firstMessage = text.length > 30 ? text.substring(0, 30) + "…" : text;
+      if (tab.title === "New Chat") {
+        tab.title = tab.firstMessage;
+        const labelEl = tab.tabBtnEl.querySelector(".ui-mode-tab-label") as HTMLElement;
+        if (labelEl) labelEl.textContent = tab.title;
+      }
+    }
+  }
+
+  // ─── Conversation Meta ───
+
+  private generateConversationMeta(tab: UITab): ConversationMeta {
+    return {
+      id: tab.client.activeSessionId || tab.id,
+      title: tab.title,
+      cwd: tab.cwd,
+      firstMessage: tab.firstMessage,
+      createdAt: tab.createdAt,
+      lastActivityAt: tab.lastActivityAt,
+      turnCount: tab.turnCount,
+    };
+  }
+
+  // ─── Tab Rename (F6) ───
+
+  private startTabRename(id: string): void {
+    const tab = this.getTab(id);
+    if (!tab) return;
+
+    const labelEl = tab.tabBtnEl.querySelector(".ui-mode-tab-label") as HTMLElement;
+    if (!labelEl) return;
+
+    const original = tab.title;
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "ui-mode-tab-rename-input";
+    input.value = original;
+    labelEl.replaceWith(input);
+    input.focus();
+    input.select();
+
+    const finish = () => {
+      const newTitle = input.value.trim() || original;
+      tab.title = newTitle;
+      const newLabel = document.createElement("span");
+      newLabel.className = "ui-mode-tab-label";
+      newLabel.textContent = newTitle;
+      input.replaceWith(newLabel);
+    };
+
+    input.addEventListener("blur", finish);
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        finish();
+      } else if (e.key === "Escape") {
+        input.value = original;
+        finish();
+      }
+    });
+  }
+
+  // ─── History Panel (F5) ───
+
+  private toggleHistoryPanel(): void {
+    if (this.historyPanelEl) {
+      this.closeHistoryPanel();
+    } else {
+      this.renderHistoryPanel();
+    }
+  }
+
+  private renderHistoryPanel(): void {
+    this.closeHistoryPanel();
+
+    // Overlay for outside-click detection
+    const overlay = this.contentEl.createDiv({ cls: "ui-mode-history-overlay" });
+    overlay.addEventListener("click", () => this.closeHistoryPanel());
+    this.historyPanelOverlay = overlay;
+
+    // Panel
+    const panel = this.contentEl.createDiv({ cls: "ui-mode-history-panel" });
+    this.historyPanelEl = panel;
+
+    // Header
+    const header = panel.createDiv({ cls: "ui-mode-history-header" });
+    header.createSpan({ cls: "ui-mode-history-title", text: "最近对话" });
+    const closeBtn = header.createEl("button", { cls: "ui-mode-history-close", text: "×" });
+    closeBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.closeHistoryPanel();
+    });
+
+    // Search
+    const searchContainer = panel.createDiv({ cls: "ui-mode-history-search" });
+    const searchInput = searchContainer.createEl("input", { type: "text", placeholder: "搜索..." });
+    searchInput.addEventListener("input", () => {
+      const listEl = panel.querySelector(".ui-mode-history-list") as HTMLElement;
+      if (listEl) {
+        listEl.empty();
+        this.renderHistoryItems(listEl, searchInput.value);
+      }
+    });
+
+    // List
+    const listEl = panel.createDiv({ cls: "ui-mode-history-list" });
+    this.renderHistoryItems(listEl, "");
+
+    searchInput.focus();
+  }
+
+  private closeHistoryPanel(): void {
+    if (this.historyPanelOverlay) {
+      this.historyPanelOverlay.remove();
+      this.historyPanelOverlay = null;
+    }
+    if (this.historyPanelEl) {
+      this.historyPanelEl.remove();
+      this.historyPanelEl = null;
+    }
+  }
+
+  private renderHistoryItems(listEl: HTMLElement, filter: string): void {
+    const convs = this.recentConversations;
+    const filtered = filter
+      ? convs.filter(
+          (c) =>
+            c.title.toLowerCase().includes(filter.toLowerCase()) ||
+            c.firstMessage.toLowerCase().includes(filter.toLowerCase())
+        )
+      : convs;
+
+    if (filtered.length === 0) {
+      listEl.createDiv({ cls: "ui-mode-history-empty", text: "暂无对话记录" });
+      return;
+    }
+
+    for (const conv of filtered) {
+      this.renderHistoryItem(listEl, conv);
+    }
+  }
+
+  private renderHistoryItem(listEl: HTMLElement, conv: ConversationMeta): void {
+    const item = listEl.createDiv({ cls: "ui-mode-history-item" });
+
+    // Icon
+    item.createSpan({ cls: "ui-mode-history-item-icon", text: "📁" });
+
+    // Body
+    const body = item.createDiv({ cls: "ui-mode-history-item-body" });
+
+    // Title
+    body.createDiv({ cls: "ui-mode-history-item-title", text: conv.title });
+
+    // Meta (time + turns)
+    const meta = body.createDiv({ cls: "ui-mode-history-item-meta" });
+    meta.createSpan({ text: this.formatRelativeTime(conv.lastActivityAt) });
+    meta.createSpan({ text: `${conv.turnCount} 轮` });
+
+    // Cwd
+    if (conv.cwd) {
+      body.createDiv({ cls: "ui-mode-history-item-cwd", text: conv.cwd });
+    }
+
+    // First message preview
+    if (conv.firstMessage) {
+      body.createDiv({ cls: "ui-mode-history-item-preview", text: conv.firstMessage });
+    }
+
+    // Delete button
+    const deleteBtn = item.createEl("button", { cls: "ui-mode-history-item-delete", text: "×" });
+    deleteBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.deleteHistoryEntry(conv.id);
+    });
+
+    // Click to resume
+    item.addEventListener("click", () => {
+      this.resumeFromHistory(conv);
+    });
+  }
+
+  private formatRelativeTime(timestamp: number): string {
+    const diff = Date.now() - timestamp;
+    const minutes = Math.floor(diff / 60000);
+    const hours = Math.floor(diff / 3600000);
+    const days = Math.floor(diff / 86400000);
+
+    if (minutes < 1) return "刚刚";
+    if (minutes < 60) return `${minutes}分钟前`;
+    if (hours < 24) return `${hours}小时前`;
+    if (days < 7) return `${days}天前`;
+    if (days < 30) return `${days}天前`;
+    return new Date(timestamp).toLocaleDateString("zh-CN");
+  }
+
+  private resumeFromHistory(conv: ConversationMeta): void {
+    this.closeHistoryPanel();
+    this.addUITab(conv.cwd, conv.id);
+  }
+
+  private deleteHistoryEntry(id: string): void {
+    // Remove from local copy
+    this.recentConversations = this.recentConversations.filter((c) => c.id !== id);
+    // Sync immediately
+    this.onSaveConversations(this.recentConversations);
+    // Refresh the panel if open
+    if (this.historyPanelEl) {
+      const listEl = this.historyPanelEl.querySelector(".ui-mode-history-list") as HTMLElement;
+      const searchInput = this.historyPanelEl.querySelector(
+        ".ui-mode-history-search input"
+      ) as HTMLInputElement;
+      if (listEl) {
+        listEl.empty();
+        this.renderHistoryItems(listEl, searchInput?.value || "");
+      }
+    }
   }
 }
