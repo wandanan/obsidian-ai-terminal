@@ -158,6 +158,7 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
       return;
     }
     const leaf = this.app.workspace.getRightLeaf(false);
+    if (!leaf) return;
     await leaf.setViewState({ type: TERMINAL_VIEW_TYPE, active: true });
     this.app.workspace.revealLeaf(leaf);
   }
@@ -175,6 +176,7 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
       return;
     }
     const leaf = this.app.workspace.getRightLeaf(false);
+    if (!leaf) return;
     await leaf.setViewState({ type: UI_MODE_VIEW_TYPE, active: true });
     this.app.workspace.revealLeaf(leaf);
   }
