@@ -6,19 +6,19 @@
 
 | 已完成 | 进行中 | 待开始 | 总计 |
 |--------|--------|--------|------|
-| 1 | 0 | 6 | 7 |
+| 3 | 0 | 4 | 7 |
 
 ## 任务状态
 
 | Task ID | 名称 | 状态 | 测试报告 |
 |---------|------|------|---------|
 | A01 | SessionRegistry 核心 | ✅ PASS | test-reports/A01-session-registry.md |
-| A02 | ClaudeSDKProvider detach/reattach | ⬜ 待开始 | — |
-| A03 | Settings 扩展 | ⬜ 待开始 | — |
-| A04 | TerminalView Registry 集成 | ⬜ 待开始 (blocked by A01) | — |
-| A05 | 独立 cwd 连线 | ⬜ 待开始 (blocked by A03, A04) | — |
-| A06 | UIModeView 多 Tab 重构 | ⬜ 待开始 (blocked by A01, A02, A05) | — |
-| A07 | 最近对话 + Tab 重命名 | ⬜ 待开始 (blocked by A03, A06) | — |
+| A02 | ClaudeSDKProvider detach/reattach | ✅ PASS | test-reports/A02-claude-sdk-detach.md |
+| A03 | Settings 扩展 | ✅ PASS | test-reports/A03-settings-extension.md |
+| A04 | TerminalView Registry 集成 | ⬜ 待开始 | — |
+| A05 | 独立 cwd 连线 | ⬜ 待开始 (blocked by A04) | — |
+| A06 | UIModeView 多 Tab 重构 | ⬜ 待开始 | — |
+| A07 | 最近对话 + Tab 重命名 | ⬜ 待开始 | — |
 
 ## 里程碑
 

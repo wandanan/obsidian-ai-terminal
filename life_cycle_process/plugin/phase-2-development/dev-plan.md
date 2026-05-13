@@ -113,7 +113,7 @@ type SessionEntry = TerminalSessionEntry | UISessionEntry;
 
 ---
 
-### A02 — ClaudeSDKProvider detach/reattach (无依赖)
+### A02 — ClaudeSDKProvider detach/reattach (无依赖) ✅
 
 | 项目 | 内容 |
 |------|------|
@@ -154,7 +154,7 @@ reattach(callbacks: ClaudeStreamCallbacks): void {
 
 ---
 
-### A03 — Settings 扩展 (无依赖)
+### A03 — Settings 扩展 (无依赖) ✅
 
 | 项目 | 内容 |
 |------|------|

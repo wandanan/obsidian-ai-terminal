@@ -24,7 +24,7 @@ import type {
 
 export class ClaudeSDKProvider {
   private queryHandle: Query | null = null;
-  private callbacks: ClaudeStreamCallbacks;
+  private callbacks: ClaudeStreamCallbacks | null;
   private isRunning = false;
   private _cwd: string;
   private _pluginDir: string;
@@ -90,9 +90,9 @@ export class ClaudeSDKProvider {
     this.runLoop().catch((err) => {
       const message = err instanceof Error ? err.message : String(err);
       console.error("[sdk-provider] loop error:", message);
-      this.callbacks.onError?.(message);
+      this.callbacks?.onError?.(message);
       this.isRunning = false;
-      this.callbacks.onExit?.(1);
+      this.callbacks?.onExit?.(1);
     });
   }
 
@@ -160,9 +160,9 @@ export class ClaudeSDKProvider {
     this.runLoop().catch((err) => {
       const message = err instanceof Error ? err.message : String(err);
       console.error("[sdk-provider] resume loop error:", message);
-      this.callbacks.onError?.(message);
+      this.callbacks?.onError?.(message);
       this.isRunning = false;
-      this.callbacks.onExit?.(1);
+      this.callbacks?.onExit?.(1);
     });
   }
 
@@ -179,6 +179,33 @@ export class ClaudeSDKProvider {
 
   dispose(): void {
     this.kill();
+  }
+
+  /**
+   * 解除回调绑定但不终止 query/session.
+   * View 关闭时调用，保留 SDK session 在后台运行.
+   */
+  detach(): void {
+    // 保存 callbacks 引用（不再需要，但有 cleanup 时可用）
+    // 清空 pendingApproval 以防止悬空 Promise
+    if (this.pendingApproval) {
+      this.pendingApproval.resolve({
+        behavior: "deny",
+        message: "Session detached — pending approval rejected",
+      });
+      this.pendingApproval = null;
+    }
+    // 清空 this.callbacks — 停止消息派发到旧 DOM
+    this.callbacks = null;
+    // 不清除 queryHandle — runLoop 继续运转
+    // isRunning 保持 true
+  }
+
+  /**
+   * 重新绑定回调 (View 重新打开时调用)
+   */
+  reattach(callbacks: ClaudeStreamCallbacks): void {
+    this.callbacks = callbacks;
   }
 
   // ─── Permission Resolution (called by UIModeView) ───
@@ -283,7 +310,7 @@ export class ClaudeSDKProvider {
     }
     console.log("[sdk-provider] query loop ended");
     this.isRunning = false;
-    this.callbacks.onExit?.(0);
+    this.callbacks?.onExit?.(0);
   }
 
   private async handleCanUseTool(
@@ -291,6 +318,10 @@ export class ClaudeSDKProvider {
     input: Record<string, unknown>,
     options: Parameters<CanUseTool>[2]
   ): Promise<PermissionResult> {
+    // detach 状态下自动拒绝工具调用
+    if (!this.callbacks) {
+      return { behavior: "deny", message: "Session detached" };
+    }
     console.log("[sdk-provider] canUseTool:", toolName, options.toolUseID);
 
     const toolInfo: DeniedToolCall = {
@@ -313,6 +344,8 @@ export class ClaudeSDKProvider {
   }
 
   private dispatchMessage(msg: SDKMessage): void {
+    // detach 状态：静默丢弃消息，runLoop 继续运行
+    if (!this.callbacks) return;
     switch (msg.type) {
       case "system": {
         if (msg.subtype === "init") {

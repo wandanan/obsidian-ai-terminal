@@ -1,13 +1,31 @@
 import { App, PluginSettingTab, Setting } from "obsidian";
 
+export interface ConversationMeta {
+  id: string;
+  title: string;
+  cwd: string;
+  firstMessage: string;
+  createdAt: number;
+  lastActivityAt: number;
+  turnCount: number;
+}
+
 export interface AIPluginSettings {
   defaultMode: 'terminal' | 'ui';
   preferredTool: string;
+  terminalCwd: string;
+  uiCwd: string;
+  recentConversations: ConversationMeta[];
+  maxConversations: number;
 }
 
 export const DEFAULT_SETTINGS: AIPluginSettings = {
   defaultMode: 'terminal',
   preferredTool: 'claude',
+  terminalCwd: '',
+  uiCwd: '',
+  recentConversations: [],
+  maxConversations: 50,
 };
 
 export class AISettingTab extends PluginSettingTab {
@@ -48,6 +66,62 @@ export class AISettingTab extends PluginSettingTab {
           .onChange(async (value) => {
             this.plugin.settings.preferredTool = value;
             await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName('Terminal working directory')
+      .setDesc('Default working directory for new terminal tabs')
+      .addText(text =>
+        text
+          .setPlaceholder('Vault root')
+          .setValue(this.plugin.settings.terminalCwd)
+          .onChange(async (value) => {
+            this.plugin.settings.terminalCwd = value;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName('UI Chat working directory')
+      .setDesc('Default working directory for new UI chat tabs')
+      .addText(text =>
+        text
+          .setPlaceholder('Vault root')
+          .setValue(this.plugin.settings.uiCwd)
+          .onChange(async (value) => {
+            this.plugin.settings.uiCwd = value;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName('Max conversation history')
+      .setDesc('Maximum number of recent conversations to keep')
+      .addDropdown(dropdown =>
+        dropdown
+          .addOption('20', '20')
+          .addOption('50', '50')
+          .addOption('100', '100')
+          .setValue(String(this.plugin.settings.maxConversations))
+          .onChange(async (value) => {
+            this.plugin.settings.maxConversations = Number(value);
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName('Clear all conversation history')
+      .setDesc('Remove all saved conversation history')
+      .addButton(button =>
+        button
+          .setButtonText('Clear')
+          .onClick(async () => {
+            if (window.confirm('Are you sure you want to clear all conversation history? This cannot be undone.')) {
+              this.plugin.settings.recentConversations = [];
+              await this.plugin.saveSettings();
+              this.display();
+            }
           })
       );
   }
