@@ -16,8 +16,6 @@ export interface AIPluginSettings {
   permissionMode: 'manual' | 'auto';
   terminalCwd: string;
   uiCwd: string;
-  recentConversations: ConversationMeta[];
-  maxConversations: number;
 }
 
 export const DEFAULT_SETTINGS: AIPluginSettings = {
@@ -26,8 +24,6 @@ export const DEFAULT_SETTINGS: AIPluginSettings = {
   permissionMode: 'auto',
   terminalCwd: '',
   uiCwd: '',
-  recentConversations: [],
-  maxConversations: 50,
 };
 
 export class AISettingTab extends PluginSettingTab {
@@ -111,34 +107,5 @@ export class AISettingTab extends PluginSettingTab {
           })
       );
 
-    new Setting(containerEl)
-      .setName('Max conversation history')
-      .setDesc('Maximum number of recent conversations to keep')
-      .addDropdown(dropdown =>
-        dropdown
-          .addOption('20', '20')
-          .addOption('50', '50')
-          .addOption('100', '100')
-          .setValue(String(this.plugin.settings.maxConversations))
-          .onChange(async (value) => {
-            this.plugin.settings.maxConversations = Number(value);
-            await this.plugin.saveSettings();
-          })
-      );
-
-    new Setting(containerEl)
-      .setName('Clear all conversation history')
-      .setDesc('Remove all saved conversation history')
-      .addButton(button =>
-        button
-          .setButtonText('Clear')
-          .onClick(async () => {
-            if (window.confirm('Are you sure you want to clear all conversation history? This cannot be undone.')) {
-              this.plugin.settings.recentConversations = [];
-              await this.plugin.saveSettings();
-              this.display();
-            }
-          })
-      );
   }
 }

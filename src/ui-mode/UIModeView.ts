@@ -7,6 +7,11 @@ import { FileSystemAdapter, ItemView, WorkspaceLeaf } from "obsidian";
 import { isPermissionError } from "../utils";
 import { ClaudeSDKProvider } from "./ClaudeSDKProvider";
 import { DirSuggestModal } from "../terminal/dir-suggest-modal";
+import {
+  listSessions,
+  getSessionMessages,
+  type SDKSessionInfo,
+} from "@anthropic-ai/claude-agent-sdk";
 import type {
   StreamEvent,
   AssistantEvent,
@@ -40,8 +45,6 @@ import {
 import { escapeHtml } from "./ui-markdown";
 import { SessionRegistry } from "../core/session-registry";
 import type { UISessionEntry } from "../core/session-registry";
-import type { ConversationMeta } from "../settings";
-
 export const UI_MODE_VIEW_TYPE = "ai-terminal-ui-mode";
 
 // ── Module-level message store (survives view recreation) ──
@@ -62,9 +65,6 @@ interface UIModeOptions {
   onSwitchToTerminal: () => void;
   registry: SessionRegistry;
   permissionMode: 'manual' | 'auto';
-  recentConversations: ConversationMeta[];
-  maxConversations: number;
-  onSaveConversations: (convs: ConversationMeta[]) => void;
 }
 
 interface StreamingState {
@@ -426,10 +426,6 @@ export class UIModeView extends ItemView {
   private historyPanelOverlay: HTMLElement | null = null;
 
   // Settings-backed data
-  private recentConversations: ConversationMeta[];
-  private maxConversations: number;
-  private onSaveConversations: (convs: ConversationMeta[]) => void;
-
   // DOM
   private tabBarEl!: HTMLDivElement;
   private tabButtonsContainer!: HTMLDivElement;
@@ -450,9 +446,6 @@ export class UIModeView extends ItemView {
     super(leaf);
     this.options = options;
     this.registry = options.registry;
-    this.recentConversations = options.recentConversations;
-    this.maxConversations = options.maxConversations;
-    this.onSaveConversations = options.onSaveConversations;
   }
 
   getViewType(): string { return UI_MODE_VIEW_TYPE; }
@@ -505,17 +498,7 @@ export class UIModeView extends ItemView {
   }
 
   async onClose(): Promise<void> {
-    // Persist conversation metadata
-    const tabMetas = this.tabs.map(tab => this.generateConversationMeta(tab));
-    const activeIds = new Set(tabMetas.map(m => m.id));
-    const merged: ConversationMeta[] = [
-      ...tabMetas,
-      ...this.recentConversations.filter(c => !activeIds.has(c.id)),
-    ];
-    merged.sort((a, b) => b.lastActivityAt - a.lastActivityAt);
-    this.onSaveConversations(merged.slice(0, this.maxConversations));
-
-    // Save DOM content and detach sessions
+    // Save DOM content and detach sessions (SDK persists session data automatically)
     for (const tab of this.tabs) {
       savedTabsContent.set(tab.id, {
         messagesHtml: tab.messagesEl.innerHTML,
@@ -544,7 +527,7 @@ export class UIModeView extends ItemView {
     addBtn.addEventListener("click", () => this.addUITab(this.options.cwd));
 
     const historyBtn = actions.createEl("button", { text: "History", cls: "ui-mode-tab-add" });
-    historyBtn.addEventListener("click", () => this.toggleHistoryPanel());
+    historyBtn.addEventListener("click", () => { this.toggleHistoryPanel().catch(console.error); });
 
     const initialCwd = this.options.cwd || "";
     const cwdLabel = basename(initialCwd || "workspace");
@@ -1314,20 +1297,6 @@ export class UIModeView extends ItemView {
     }
   }
 
-  // ─── Conversation Meta ───
-
-  private generateConversationMeta(tab: UITab): ConversationMeta {
-    return {
-      id: tab.client.activeSessionId || tab.id,
-      title: tab.title,
-      cwd: tab.cwd,
-      firstMessage: tab.firstMessage,
-      createdAt: tab.createdAt,
-      lastActivityAt: tab.lastActivityAt,
-      turnCount: tab.turnCount,
-    };
-  }
-
   // ─── Tab Rename (F6) ───
 
   private startTabRename(id: string): void {
@@ -1367,17 +1336,17 @@ export class UIModeView extends ItemView {
     });
   }
 
-  // ─── History Panel (F5) ───
+  // ─── History Panel (F5) — powered by SDK listSessions / getSessionMessages ───
 
-  private toggleHistoryPanel(): void {
+  private async toggleHistoryPanel(): Promise<void> {
     if (this.historyPanelEl) {
       this.closeHistoryPanel();
     } else {
-      this.renderHistoryPanel();
+      await this.renderHistoryPanel();
     }
   }
 
-  private renderHistoryPanel(): void {
+  private async renderHistoryPanel(): Promise<void> {
     this.closeHistoryPanel();
 
     // Overlay for outside-click detection
@@ -1401,18 +1370,43 @@ export class UIModeView extends ItemView {
     // Search
     const searchContainer = panel.createDiv({ cls: "ui-mode-history-search" });
     const searchInput = searchContainer.createEl("input", { type: "text", placeholder: "搜索..." });
-    searchInput.addEventListener("input", () => {
-      const listEl = panel.querySelector(".ui-mode-history-list") as HTMLElement;
-      if (listEl) {
-        listEl.empty();
-        this.renderHistoryItems(listEl, searchInput.value);
-      }
-    });
 
     // List
     const listEl = panel.createDiv({ cls: "ui-mode-history-list" });
-    this.renderHistoryItems(listEl, "");
+    listEl.createDiv({ cls: "ui-mode-history-empty", text: "加载中..." });
 
+    // Fetch sessions from SDK (stored on disk, no manual tracking needed)
+    const adapter = this.app.vault.adapter;
+    const vaultRoot = adapter instanceof FileSystemAdapter ? adapter.getBasePath() : "";
+    let sessions: SDKSessionInfo[] = [];
+    try {
+      sessions = await listSessions({ dir: vaultRoot, limit: 50 });
+    } catch {
+      sessions = [];
+    }
+
+    // Search filter
+    const renderFiltered = (filter: string) => {
+      listEl.empty();
+      const filtered = filter
+        ? sessions.filter(
+            (s) =>
+              (s.customTitle || s.summary || "").toLowerCase().includes(filter.toLowerCase()) ||
+              (s.firstPrompt || "").toLowerCase().includes(filter.toLowerCase())
+          )
+        : sessions;
+
+      if (filtered.length === 0) {
+        listEl.createDiv({ cls: "ui-mode-history-empty", text: "暂无对话记录" });
+        return;
+      }
+      for (const s of filtered) {
+        this.renderHistoryItem(listEl, s);
+      }
+    };
+
+    renderFiltered("");
+    searchInput.addEventListener("input", () => renderFiltered(searchInput.value));
     searchInput.focus();
   }
 
@@ -1427,63 +1421,27 @@ export class UIModeView extends ItemView {
     }
   }
 
-  private renderHistoryItems(listEl: HTMLElement, filter: string): void {
-    const convs = this.recentConversations;
-    const filtered = filter
-      ? convs.filter(
-          (c) =>
-            c.title.toLowerCase().includes(filter.toLowerCase()) ||
-            c.firstMessage.toLowerCase().includes(filter.toLowerCase())
-        )
-      : convs;
-
-    if (filtered.length === 0) {
-      listEl.createDiv({ cls: "ui-mode-history-empty", text: "暂无对话记录" });
-      return;
-    }
-
-    for (const conv of filtered) {
-      this.renderHistoryItem(listEl, conv);
-    }
-  }
-
-  private renderHistoryItem(listEl: HTMLElement, conv: ConversationMeta): void {
+  private renderHistoryItem(listEl: HTMLElement, session: SDKSessionInfo): void {
     const item = listEl.createDiv({ cls: "ui-mode-history-item" });
+    const title = session.customTitle || session.summary || "未命名对话";
 
-    // Icon
     item.createSpan({ cls: "ui-mode-history-item-icon", text: "📁" });
-
-    // Body
     const body = item.createDiv({ cls: "ui-mode-history-item-body" });
+    body.createDiv({ cls: "ui-mode-history-item-title", text: title });
 
-    // Title
-    body.createDiv({ cls: "ui-mode-history-item-title", text: conv.title });
-
-    // Meta (time + turns)
     const meta = body.createDiv({ cls: "ui-mode-history-item-meta" });
-    meta.createSpan({ text: this.formatRelativeTime(conv.lastActivityAt) });
-    meta.createSpan({ text: `${conv.turnCount} 轮` });
+    meta.createSpan({ text: this.formatRelativeTime(session.lastModified) });
 
-    // Cwd
-    if (conv.cwd) {
-      body.createDiv({ cls: "ui-mode-history-item-cwd", text: conv.cwd });
+    if (session.cwd) {
+      body.createDiv({ cls: "ui-mode-history-item-cwd", text: session.cwd });
     }
-
-    // First message preview
-    if (conv.firstMessage) {
-      body.createDiv({ cls: "ui-mode-history-item-preview", text: conv.firstMessage });
+    if (session.firstPrompt) {
+      body.createDiv({ cls: "ui-mode-history-item-preview", text: session.firstPrompt });
     }
-
-    // Delete button
-    const deleteBtn = item.createEl("button", { cls: "ui-mode-history-item-delete", text: "×" });
-    deleteBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      this.deleteHistoryEntry(conv.id);
-    });
 
     // Click to resume
     item.addEventListener("click", () => {
-      this.resumeFromHistory(conv);
+      this.resumeFromHistory(session);
     });
   }
 
@@ -1501,26 +1459,38 @@ export class UIModeView extends ItemView {
     return new Date(timestamp).toLocaleDateString("zh-CN");
   }
 
-  private resumeFromHistory(conv: ConversationMeta): void {
+  private async resumeFromHistory(session: SDKSessionInfo): Promise<void> {
     this.closeHistoryPanel();
-    this.addUITab(conv.cwd, conv.id);
+    const cwd = session.cwd || this.options.cwd;
+    const tabId = this.addUITab(cwd, session.sessionId);
+    // Pre-load message history from SDK before resuming
+    await this.loadSessionMessages(tabId, session.sessionId);
   }
 
-  private deleteHistoryEntry(id: string): void {
-    // Remove from local copy
-    this.recentConversations = this.recentConversations.filter((c) => c.id !== id);
-    // Sync immediately
-    this.onSaveConversations(this.recentConversations);
-    // Refresh the panel if open
-    if (this.historyPanelEl) {
-      const listEl = this.historyPanelEl.querySelector(".ui-mode-history-list") as HTMLElement;
-      const searchInput = this.historyPanelEl.querySelector(
-        ".ui-mode-history-search input"
-      ) as HTMLInputElement;
-      if (listEl) {
-        listEl.empty();
-        this.renderHistoryItems(listEl, searchInput?.value || "");
+  private async loadSessionMessages(tabId: string, sessionId: string): Promise<void> {
+    const tab = this.getTab(tabId);
+    if (!tab) return;
+    const adapter = this.app.vault.adapter;
+    const vaultRoot = adapter instanceof FileSystemAdapter ? adapter.getBasePath() : "";
+    try {
+      const messages = await getSessionMessages(sessionId, { dir: vaultRoot, limit: 100 });
+      // Clear the "resuming" placeholder and render messages
+      tab.messagesEl.empty();
+      for (const msg of messages) {
+        if (msg.type === "user") {
+          const userMsg = msg.message as any;
+          const text = typeof userMsg?.content === "string"
+            ? userMsg.content
+            : JSON.stringify(userMsg?.content || msg.message);
+          if (text && text !== "{}") {
+            addUserMessage(tab.messagesEl, text);
+          }
+        }
       }
+      addSystemMessage(tab.messagesEl, "会话已恢复");
+      scrollToBottom(tab.messagesEl);
+    } catch {
+      addSystemMessage(tab.messagesEl, "正在恢复会话...");
     }
   }
 }
