@@ -966,7 +966,12 @@ export class UIModeView extends ItemView {
           tab.compContentRef.el = null;
           tab.currentToolRowRef.el = null;
         } else {
-          // agentic loop: new turn within same turn group
+          // Agentic loop: reset component refs so each iteration's
+          // thinking / tools / content sections are created inline
+          // in chronological order instead of being grouped.
+          tab.compThinkingRef.el = null;
+          tab.compToolsRef.el = null;
+          tab.compContentRef.el = null;
           tab.currentToolRowRef.el = null;
           tab.currentTurnEl
             ?.querySelectorAll(".ui-tool-status-running")
