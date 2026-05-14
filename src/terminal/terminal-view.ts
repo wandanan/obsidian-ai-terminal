@@ -80,12 +80,13 @@ export class TerminalView extends ItemView {
       this.addTerminal(this.getCurrentFileDir());
     });
 
-    // Workspace picker button
+    // Workspace picker button — right-aligned next to UI switch
     this.cwdButtonEl = this.tabBarEl.createEl("button", {
       cls: "ai-terminal-cwd-btn",
       text: "workspace",
     });
     this.cwdButtonEl.title = this.vaultRoot;
+    this.cwdButtonEl.style.cssText = "margin-left: auto;";
     this.cwdButtonEl.addEventListener("click", () => {
       this.openDirPicker();
     });
@@ -97,7 +98,6 @@ export class TerminalView extends ItemView {
     });
     modeSwitchBtn.title = "Switch to UI Chat Mode";
     modeSwitchBtn.style.cssText = `
-      margin-left: auto;
       padding: 4px 12px;
       font-size: 12px;
       font-weight: 600;

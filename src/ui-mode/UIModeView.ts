@@ -2,7 +2,6 @@
 // Each tab has an independent ClaudeSDKProvider, message history, and UI state.
 // Tab state is preserved across view transitions (UI ↔ CLI) via SessionRegistry.
 
-import { basename } from "node:path";
 import { FileSystemAdapter, ItemView, WorkspaceLeaf } from "obsidian";
 import { isPermissionError } from "../utils";
 import { ClaudeSDKProvider } from "./ClaudeSDKProvider";
@@ -528,11 +527,9 @@ export class UIModeView extends ItemView {
     const historyBtn = actions.createEl("button", { text: "History", cls: "ui-mode-tab-add" });
     historyBtn.addEventListener("click", () => { this.toggleHistoryPanel().catch(console.error); });
 
-    const initialCwd = this.options.cwd || "";
-    const cwdLabel = basename(initialCwd || "workspace");
-    const cwdBtn = actions.createEl("button", { text: cwdLabel, cls: "ui-mode-tab-cwd" });
+    const cwdBtn = actions.createEl("button", { text: "workspace", cls: "ui-mode-tab-cwd" });
     this.cwdBtnEl = cwdBtn;
-    cwdBtn.title = initialCwd;
+    cwdBtn.title = this.options.cwd || "";
     cwdBtn.addEventListener("click", () => {
       const tab = this.getActiveTab();
       if (!tab) return;
@@ -544,8 +541,7 @@ export class UIModeView extends ItemView {
         vaultRoot,
         (chosenPath: string) => {
           if (chosenPath !== tab.cwd) {
-            const label = basename(chosenPath);
-            cwdBtn.textContent = label;
+            tab.cwd = chosenPath;
             cwdBtn.title = chosenPath;
             this.restartUITab(tab.id, chosenPath);
           }
@@ -753,10 +749,8 @@ export class UIModeView extends ItemView {
     tab.tabBtnEl.removeClass("ui-mode-tab-btn-notify");
     tab.inputEl?.focus();
 
-    // Update cwd button to reflect active tab's working directory
+    // Update cwd button tooltip to reflect active tab's working directory
     if (this.cwdBtnEl) {
-      const label = basename(tab.cwd);
-      this.cwdBtnEl.textContent = label;
       this.cwdBtnEl.title = tab.cwd;
     }
   }
