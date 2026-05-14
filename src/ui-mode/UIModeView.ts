@@ -97,6 +97,7 @@ interface UITab {
   turnCount: number;
   isProcessing: boolean;
   turnActive: boolean;
+  messageQueue: string[];
   deniedTools: DeniedToolCall[];
 
   // Component references
@@ -653,6 +654,7 @@ export class UIModeView extends ItemView {
       isProcessing: false,
       turnActive: false,
       deniedTools: [],
+      messageQueue: [],
       currentTurnEl: null,
       compThinkingRef: { el: null },
       compToolsRef: { el: null },
@@ -871,11 +873,23 @@ export class UIModeView extends ItemView {
     addUserMessage(tab.messagesEl, text);
     tab.inputEl.value = "";
     tab.inputEl.style.height = "auto";
-    tab.isProcessing = true;
+
+    if (tab.isProcessing) {
+      // Queue the message for after current response finishes
+      if (tab.messageQueue.length >= 3) {
+        addSystemMessage(tab.messagesEl, "排队已满（最多3条），请等候");
+        return;
+      }
+      tab.messageQueue.push(text);
+      addSystemMessage(tab.messagesEl, `消息已排队 (${tab.messageQueue.length}/3)`);
+      return;
+    }
+
     tab.turnActive = false;
     tab.deniedTools = [];
     showWaitingIndicator(tab.messagesEl);
     tab.client.sendMessage(text);
+    tab.isProcessing = true;
   }
 
   private abortCurrentTab(): void {
@@ -883,6 +897,7 @@ export class UIModeView extends ItemView {
     if (!tab) return;
     if (!tab.isProcessing) return;
     tab.client.kill();
+    tab.messageQueue = [];
     this.resetTabToIdle(tab, "已终止回复");
     tab.inputEl.focus();
   }
@@ -1265,12 +1280,27 @@ export class UIModeView extends ItemView {
       );
     }
     tab.sendBtn.disabled = false;
+    this.drainMessageQueue(tab);
+  }
+
+  private drainMessageQueue(tab: UITab): void {
+    if (tab.messageQueue.length === 0) return;
+    const next = tab.messageQueue.shift()!;
+    // Small delay so the user sees the queue drain
+    setTimeout(() => {
+      addUserMessage(tab.messagesEl, next);
+      tab.deniedTools = [];
+      showWaitingIndicator(tab.messagesEl);
+      tab.client.sendMessage(next);
+      tab.isProcessing = true;
+    }, 200);
   }
 
   private onTabError(tabId: string, error: string): void {
     const tab = this.getTab(tabId);
     if (!tab) return;
     addSystemMessage(tab.messagesEl, `错误: ${error}`);
+    this.drainMessageQueue(tab);
     this.resetTabToIdle(tab, "");
   }
 
