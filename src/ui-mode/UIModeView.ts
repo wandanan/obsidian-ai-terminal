@@ -695,8 +695,11 @@ export class UIModeView extends ItemView {
         addSystemMessage(tab.messagesEl, "正在恢复会话...");
         entry.client.resume(resumeSessionId);
       } else {
-        addSystemMessage(tab.messagesEl, "正在启动...");
-        entry.client.start();
+        // Don't auto-start — wait for user's first message
+        tab.sendBtn.disabled = false;
+        tab.headerStatusEl.textContent = "ready";
+        tab.headerStatusEl.addClass("ui-status-connected");
+        addSystemMessage(tab.messagesEl, `${this.options.toolName} 就绪，输入消息开始对话`);
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
