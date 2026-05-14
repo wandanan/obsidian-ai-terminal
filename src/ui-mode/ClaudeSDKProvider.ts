@@ -2,19 +2,6 @@
 // 将 @anthropic-ai/claude-agent-sdk 的 query() API 映射到与 ClaudeStreamClient
 // 兼容的回调接口，减少 UIModeView 的改动。
 
-// Polyfill: SDK 内部的 EventEmitter.setMaxListeners 在 Electron renderer
-// 中对 AbortSignal 调用失败，因为 SDK bundle 了自己的 EventEmitter。
-// 直接给 AbortSignal.prototype 加上 Node.js 兼容方法。
-(function patchAbortSignal() {
-  const proto = AbortSignal.prototype as any;
-  if (!proto.setMaxListeners) {
-    proto.setMaxListeners = function () { return this; };
-    proto.getMaxListeners = function () { return Infinity; };
-    proto.listenerCount = function () { return 0; };
-    proto.eventNames = function () { return []; };
-  }
-})();
-
 import {
   query,
   listSessions,
