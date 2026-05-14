@@ -606,7 +606,14 @@ export class UIModeView extends ItemView {
     });
 
     const actions = inputContainer.createDiv({ cls: "ui-mode-actions" });
+    actions.style.display = "flex";
+    actions.style.alignItems = "center";
+    actions.style.gap = "6px";
+    const sendBtn = actions.createEl("button", { text: "发送", cls: "ui-mode-send-btn" });
+    sendBtn.addEventListener("click", () => this.sendMessage());
+    sendBtn.disabled = true;
     const historyBtn = actions.createEl("button", { text: "History", cls: "ui-mode-tab-add" });
+    historyBtn.style.cssText = "margin-left: auto;";
     historyBtn.addEventListener("click", () => { this.toggleHistoryPanel().catch(console.error); });
     const permBtn = actions.createEl("button", {
       text: this.options.permissionMode === "auto" ? "Auto" : "Manual",
@@ -619,9 +626,6 @@ export class UIModeView extends ItemView {
       this.options.permissionMode = newMode;
       permBtn.textContent = newMode === "auto" ? "Auto" : "Manual";
     });
-    const sendBtn = actions.createEl("button", { text: "发送", cls: "ui-mode-send-btn" });
-    sendBtn.addEventListener("click", () => this.sendMessage());
-    sendBtn.disabled = true;
 
     // Tab button
     const { tabBtnEl, closeBtnEl } = this.renderTabButton(id);
