@@ -13,22 +13,22 @@ import { EventEmitter } from "node:events";
     n: number,
     ...eventTargets: any[]
   ) {
-    try {
-      return setMaxListeners.call(this, n, ...eventTargets);
-    } catch (e: any) {
-      // AbortSignal in Electron renderer fails Node.js's internal
-      // instanceof EventTarget check even though it has addEventListener.
-      if (
-        eventTargets.length > 0 &&
-        e?.message?.includes("eventTargets")
-      ) {
-        const valid = eventTargets.filter(
-          (t) => !t || t.constructor?.name !== "AbortSignal"
-        );
-        if (valid.length === eventTargets.length) throw e;
-        return setMaxListeners.call(this, n, ...valid);
+    if (eventTargets.length === 0) return setMaxListeners.call(this, n);
+    for (const t of eventTargets) {
+      try {
+        setMaxListeners.call(this, n, t);
+      } catch (e: any) {
+        // AbortSignal in Electron renderer fails Node.js's internal
+        // instanceof EventTarget check. Fallback to target's own method.
+        if (
+          e?.message?.includes("eventTargets") &&
+          typeof t?.setMaxListeners === "function"
+        ) {
+          t.setMaxListeners(n);
+        } else {
+          throw e;
+        }
       }
-      throw e;
     }
   } as typeof EventEmitter.setMaxListeners;
 })();
