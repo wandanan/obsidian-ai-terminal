@@ -602,6 +602,8 @@ export class UIModeView extends ItemView {
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
         this.sendMessage();
+      } else if (e.key === "Escape") {
+        this.abortCurrentTab();
       }
     });
 
@@ -861,7 +863,7 @@ export class UIModeView extends ItemView {
     if (!tab) return;
 
     const text = tab.inputEl.value.trim();
-    if (!text || tab.isProcessing) return;
+    if (!text) return;
 
     // Auto-title from first message
     this.autoTitleFromFirstMessage(tab, text);
@@ -872,9 +874,17 @@ export class UIModeView extends ItemView {
     tab.isProcessing = true;
     tab.turnActive = false;
     tab.deniedTools = [];
-    tab.sendBtn.disabled = true;
     showWaitingIndicator(tab.messagesEl);
     tab.client.sendMessage(text);
+  }
+
+  private abortCurrentTab(): void {
+    const tab = this.getActiveTab();
+    if (!tab) return;
+    if (!tab.isProcessing) return;
+    tab.client.kill();
+    this.resetTabToIdle(tab, "已终止回复");
+    tab.inputEl.focus();
   }
 
   // ─── Status Bar (per-tab) ───
