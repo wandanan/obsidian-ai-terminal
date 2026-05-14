@@ -2,35 +2,17 @@
 // 将 @anthropic-ai/claude-agent-sdk 的 query() API 映射到与 ClaudeStreamClient
 // 兼容的回调接口，减少 UIModeView 的改动。
 
-// Polyfill: Electron renderer 的 Node.js 不接受 AbortSignal 作为 EventTarget，
-// 但 SDK 内部会对 AbortSignal 调用 setMaxListeners()。过滤掉非法参数。
-import { EventEmitter } from "node:events";
-(function patchSetMaxListeners() {
-  const setMaxListeners = EventEmitter.setMaxListeners;
-  if (typeof setMaxListeners !== "function") return;
-  EventEmitter.setMaxListeners = function (
-    this: typeof EventEmitter,
-    n: number,
-    ...eventTargets: any[]
-  ) {
-    if (eventTargets.length === 0) return setMaxListeners.call(this, n);
-    for (const t of eventTargets) {
-      try {
-        setMaxListeners.call(this, n, t);
-      } catch (e: any) {
-        // AbortSignal in Electron renderer fails Node.js's internal
-        // instanceof EventTarget check. Fallback to target's own method.
-        if (
-          e?.message?.includes("eventTargets") &&
-          typeof t?.setMaxListeners === "function"
-        ) {
-          t.setMaxListeners(n);
-        } else {
-          throw e;
-        }
-      }
-    }
-  } as typeof EventEmitter.setMaxListeners;
+// Polyfill: SDK 内部的 EventEmitter.setMaxListeners 在 Electron renderer
+// 中对 AbortSignal 调用失败，因为 SDK bundle 了自己的 EventEmitter。
+// 直接给 AbortSignal.prototype 加上 Node.js 兼容方法。
+(function patchAbortSignal() {
+  const proto = AbortSignal.prototype as any;
+  if (!proto.setMaxListeners) {
+    proto.setMaxListeners = function () { return this; };
+    proto.getMaxListeners = function () { return Infinity; };
+    proto.listenerCount = function () { return 0; };
+    proto.eventNames = function () { return []; };
+  }
 })();
 
 import {
@@ -118,10 +100,20 @@ export class ClaudeSDKProvider {
       options.pathToClaudeCodeExecutable = executablePath;
     }
 
-    this.queryHandle = query({
-      prompt: initialPrompt || "",
-      options,
-    });
+    try {
+      this.queryHandle = query({
+        prompt: initialPrompt || "",
+        options,
+      });
+    } catch (err: any) {
+      if (err?.message?.includes("eventTargets")) {
+        console.warn("[sdk-provider] AbortSignal compat: retrying without abort controller");
+        options.abortController = undefined as any;
+        this.queryHandle = query({ prompt: initialPrompt || "", options });
+      } else {
+        throw err;
+      }
+    }
 
     this.isRunning = true;
 
@@ -156,15 +148,24 @@ export class ClaudeSDKProvider {
       parent_tool_use_id: null,
     };
 
-    this.queryHandle
-      .streamInput(
-        (async function* () {
-          yield userMsg;
-        })()
-      )
-      .catch((err) => {
-        console.error("[sdk-provider] streamInput error:", err);
-      });
+    try {
+      this.queryHandle
+        .streamInput(
+          (async function* () {
+            yield userMsg;
+          })()
+        )
+        .catch((err) => {
+          console.error("[sdk-provider] streamInput error:", err);
+        });
+    } catch (err: any) {
+      if (err?.message?.includes("eventTargets")) {
+        console.warn("[sdk-provider] streamInput AbortSignal compat, falling back to start");
+        this.start(content);
+      } else {
+        throw err;
+      }
+    }
   }
 
   /**
@@ -193,10 +194,20 @@ export class ClaudeSDKProvider {
       options.pathToClaudeCodeExecutable = executablePath;
     }
 
-    this.queryHandle = query({
-      prompt: "",
-      options,
-    });
+    try {
+      this.queryHandle = query({
+        prompt: "",
+        options,
+      });
+    } catch (err: any) {
+      if (err?.message?.includes("eventTargets")) {
+        console.warn("[sdk-provider] resume AbortSignal compat, retrying");
+        (options as any).abortController = undefined;
+        this.queryHandle = query({ prompt: "", options });
+      } else {
+        throw err;
+      }
+    }
 
     this.isRunning = true;
 
