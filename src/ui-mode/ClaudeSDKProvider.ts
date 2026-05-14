@@ -2,42 +2,7 @@
 // 将 @anthropic-ai/claude-agent-sdk 的 query() API 映射到与 ClaudeStreamClient
 // 兼容的回调接口，减少 UIModeView 的改动。
 
-// Polyfill 1: Electron renderer 的 setTimeout/setInterval 返回 number，
-// 但 SDK 内部调用 .unref()。包装为类 Node.js Timeout 对象。
-(function patchTimers() {
-  function makeTimeout(id: number): any {
-    const obj = {
-      _id: id,
-      ref() { return obj; },
-      unref() { return obj; },
-      hasRef() { return true; },
-      refresh() { return obj; },
-      [Symbol.toPrimitive]() { return id; },
-    };
-    return obj;
-  }
-  const _setTimeout = globalThis.setTimeout.bind(globalThis);
-  const _setInterval = globalThis.setInterval.bind(globalThis);
-  const _clearTimeout = globalThis.clearTimeout.bind(globalThis);
-  const _clearInterval = globalThis.clearInterval.bind(globalThis);
-
-  (globalThis as any).setTimeout = function (
-    cb: (...args: any[]) => void, ms?: number, ...args: any[]
-  ): any {
-    if (typeof cb !== "function") return (_setTimeout as any)(cb, ms);
-    return makeTimeout(_setTimeout(cb, ms, ...args));
-  };
-  (globalThis as any).setInterval = function (
-    cb: (...args: any[]) => void, ms?: number, ...args: any[]
-  ): any {
-    if (typeof cb !== "function") return (_setInterval as any)(cb, ms);
-    return makeTimeout(_setInterval(cb, ms, ...args));
-  };
-  globalThis.clearTimeout = _clearTimeout;
-  globalThis.clearInterval = _clearInterval;
-})();
-
-// Polyfill 2: Electron renderer 的 Node.js 不接受 AbortSignal 作为 EventTarget，
+// Polyfill: Electron renderer 的 Node.js 不接受 AbortSignal 作为 EventTarget，
 // 但 SDK 内部会对 AbortSignal 调用 setMaxListeners()。过滤掉非法参数。
 import { EventEmitter } from "node:events";
 (function patchSetMaxListeners() {

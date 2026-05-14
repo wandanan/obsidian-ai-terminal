@@ -1,3 +1,4 @@
+import "./core/polyfills";  // MUST be first — Electron renderer compat
 import { FileSystemAdapter, MarkdownView, Notice, Plugin, TFile, addIcon, WorkspaceLeaf } from "obsidian";
 import { assertDesktopOnly } from "./core/platform";
 import { projectDirOf } from "./utils";
