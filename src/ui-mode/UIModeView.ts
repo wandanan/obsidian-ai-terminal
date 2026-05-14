@@ -679,12 +679,20 @@ export class UIModeView extends ItemView {
     this.switchToUITab(id);
 
     // Start or resume the SDK session
-    if (resumeSessionId) {
-      addSystemMessage(tab.messagesEl, "正在恢复会话...");
-      entry.client.resume(resumeSessionId);
-    } else {
-      addSystemMessage(tab.messagesEl, "正在启动...");
-      entry.client.start();
+    try {
+      if (resumeSessionId) {
+        addSystemMessage(tab.messagesEl, "正在恢复会话...");
+        entry.client.resume(resumeSessionId);
+      } else {
+        addSystemMessage(tab.messagesEl, "正在启动...");
+        entry.client.start();
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error("[ui-mode] addUITab start error:", message);
+      addSystemMessage(tab.messagesEl, `启动失败: ${message}`);
+      tab.headerStatusEl.textContent = "error";
+      tab.sendBtn.disabled = true;
     }
 
     return id;
