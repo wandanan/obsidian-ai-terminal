@@ -556,11 +556,34 @@ export class UIModeView extends ItemView {
         vaultRoot,
         (chosenPath: string) => {
           if (chosenPath !== tab.cwd) {
-            this.restartUITab(tab.id, chosenPath);
+            tab.cwd = chosenPath;
+            cwdBtn.title = chosenPath;
+            // Send a cd message instead of restarting the session
+            const msg = `/cd ${chosenPath}`;
+            addUserMessage(tab.messagesEl, msg);
+            tab.inputEl.value = "";
+            tab.isProcessing = true;
+            tab.turnActive = false;
+            tab.deniedTools = [];
+            tab.sendBtn.disabled = true;
+            showWaitingIndicator(tab.messagesEl);
+            tab.client.sendMessage(msg);
           }
         }
       );
       modal.open();
+    });
+
+    // Permission mode toggle
+    const permBtn = actions.createEl("button", {
+      text: this.options.permissionMode === "auto" ? "Auto" : "Manual",
+      cls: "ui-mode-tab-cwd",
+    });
+    permBtn.title = "Toggle permission mode (takes effect for new tabs)";
+    permBtn.addEventListener("click", () => {
+      const newMode = this.options.permissionMode === "auto" ? "manual" : "auto";
+      this.options.permissionMode = newMode;
+      permBtn.textContent = newMode === "auto" ? "Auto" : "Manual";
     });
 
     const toggleBtn = actions.createEl("button", { text: "CLI", cls: "ui-mode-toggle" });
