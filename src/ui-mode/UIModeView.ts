@@ -9,7 +9,6 @@ import { ClaudeSDKProvider } from "./ClaudeSDKProvider";
 import { DirSuggestModal } from "../terminal/dir-suggest-modal";
 import {
   listSessions,
-  getSessionMessages,
   type SDKSessionInfo,
 } from "@anthropic-ai/claude-agent-sdk";
 import type {
@@ -1464,38 +1463,9 @@ export class UIModeView extends ItemView {
     return new Date(timestamp).toLocaleDateString("zh-CN");
   }
 
-  private async resumeFromHistory(session: SDKSessionInfo): Promise<void> {
+  private resumeFromHistory(session: SDKSessionInfo): void {
     this.closeHistoryPanel();
     const cwd = session.cwd || this.options.cwd;
-    const tabId = this.addUITab(cwd, session.sessionId);
-    // Pre-load message history from SDK before resuming
-    await this.loadSessionMessages(tabId, session.sessionId);
-  }
-
-  private async loadSessionMessages(tabId: string, sessionId: string): Promise<void> {
-    const tab = this.getTab(tabId);
-    if (!tab) return;
-    const adapter = this.app.vault.adapter;
-    const vaultRoot = adapter instanceof FileSystemAdapter ? adapter.getBasePath() : "";
-    try {
-      const messages = await getSessionMessages(sessionId, { dir: vaultRoot, limit: 100 });
-      // Clear the "resuming" placeholder and render messages
-      tab.messagesEl.empty();
-      for (const msg of messages) {
-        if (msg.type === "user") {
-          const userMsg = msg.message as any;
-          const text = typeof userMsg?.content === "string"
-            ? userMsg.content
-            : JSON.stringify(userMsg?.content || msg.message);
-          if (text && text !== "{}") {
-            addUserMessage(tab.messagesEl, text);
-          }
-        }
-      }
-      addSystemMessage(tab.messagesEl, "会话已恢复");
-      scrollToBottom(tab.messagesEl);
-    } catch {
-      addSystemMessage(tab.messagesEl, "正在恢复会话...");
-    }
+    this.addUITab(cwd, session.sessionId);
   }
 }
