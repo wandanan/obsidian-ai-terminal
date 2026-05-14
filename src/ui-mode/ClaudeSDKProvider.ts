@@ -13,11 +13,23 @@ import { EventEmitter } from "node:events";
     n: number,
     ...eventTargets: any[]
   ) {
-    const valid = eventTargets.filter(
-      (t) => t && typeof (t as any).addEventListener === "function"
-    );
-    if (valid.length === 0) return setMaxListeners.call(this, n);
-    return setMaxListeners.call(this, n, ...valid);
+    try {
+      return setMaxListeners.call(this, n, ...eventTargets);
+    } catch (e: any) {
+      // AbortSignal in Electron renderer fails Node.js's internal
+      // instanceof EventTarget check even though it has addEventListener.
+      if (
+        eventTargets.length > 0 &&
+        e?.message?.includes("eventTargets")
+      ) {
+        const valid = eventTargets.filter(
+          (t) => !t || t.constructor?.name !== "AbortSignal"
+        );
+        if (valid.length === eventTargets.length) throw e;
+        return setMaxListeners.call(this, n, ...valid);
+      }
+      throw e;
+    }
   } as typeof EventEmitter.setMaxListeners;
 })();
 
