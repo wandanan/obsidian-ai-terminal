@@ -562,20 +562,10 @@ export class UIModeView extends ItemView {
         vaultRoot,
         (chosenPath: string) => {
           if (chosenPath !== tab.cwd) {
-            tab.cwd = chosenPath;
             const label = basename(chosenPath);
             cwdBtn.textContent = label;
             cwdBtn.title = chosenPath;
-            // Tell the model to switch working directory
-            const msg = `Please switch to working directory: ${chosenPath}. Use this as your current directory for all subsequent operations.`;
-            addUserMessage(tab.messagesEl, `切换工作目录: ${chosenPath}`);
-            tab.inputEl.value = "";
-            tab.isProcessing = true;
-            tab.turnActive = false;
-            tab.deniedTools = [];
-            tab.sendBtn.disabled = true;
-            showWaitingIndicator(tab.messagesEl);
-            tab.client.sendMessage(msg);
+            this.restartUITab(tab.id, chosenPath);
           }
         }
       );
@@ -836,8 +826,8 @@ export class UIModeView extends ItemView {
     const oldTab = this.tabs[idx];
     const wasActive = this.activeTabId === id;
 
-    // Clean up saved content
-    savedTabsContent.delete(id);
+    // Save conversation history before destroying old session
+    const savedHtml = oldTab.messagesEl.innerHTML;
 
     // Dispose old SDK session
     this.registry.dispose(id);
@@ -852,13 +842,18 @@ export class UIModeView extends ItemView {
 
     // Build new DOM
     const newTab = this.buildTab(id, newCwd, entry.client);
+    newTab.cwd = newCwd;
     this.tabs[idx] = newTab;
+
+    // Restore conversation history
+    newTab.messagesEl.innerHTML = savedHtml;
+    addSystemMessage(newTab.messagesEl, `工作目录已切换至: ${newCwd}`);
+    scrollToBottom(newTab.messagesEl);
 
     if (wasActive) {
       this.switchToUITab(id);
     }
 
-    addSystemMessage(newTab.messagesEl, `工作目录已更改为: ${newCwd}`);
     entry.client.start();
   }
 

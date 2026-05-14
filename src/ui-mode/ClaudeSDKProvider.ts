@@ -107,7 +107,9 @@ export class ClaudeSDKProvider {
       includePartialMessages: true,
       persistSession: true,
     };
-    if (this._permissionMode === 'manual') {
+    if (this._permissionMode === 'auto') {
+      options.permissionMode = "bypassPermissions" as any;
+    } else {
       options.canUseTool = this.handleCanUseTool.bind(this);
     }
     if (executablePath) {
@@ -180,7 +182,9 @@ export class ClaudeSDKProvider {
       includePartialMessages: true,
       persistSession: true,
     };
-    if (this._permissionMode === 'manual') {
+    if (this._permissionMode === 'auto') {
+      options.permissionMode = "bypassPermissions" as any;
+    } else {
       options.canUseTool = this.handleCanUseTool.bind(this);
     }
     if (executablePath) {
