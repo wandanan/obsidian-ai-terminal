@@ -829,11 +829,14 @@ export class UIModeView extends ItemView {
     addSystemMessage(newTab.messagesEl, `工作目录已切换至: ${newCwd}`);
     scrollToBottom(newTab.messagesEl);
 
+    // Ready for user input — don't auto-start the model
+    newTab.sendBtn.disabled = false;
+    newTab.headerStatusEl.textContent = "ready";
+    newTab.headerStatusEl.addClass("ui-status-connected");
+
     if (wasActive) {
       this.switchToUITab(id);
     }
-
-    entry.client.start();
   }
 
   // ─── Callback Factory ───
