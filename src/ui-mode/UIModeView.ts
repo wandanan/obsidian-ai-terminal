@@ -408,14 +408,6 @@ const TAB_BAR_CSS = `
   color: var(--text-faint);
   font-size: 12px;
 }
-.ai-terminal-ui-mode .ui-mode-bottom-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
-  border-top: 1px solid var(--background-modifier-border);
-  background: var(--background-primary);
-}
 `;
 
 // ── UIModeView ──
@@ -478,22 +470,6 @@ export class UIModeView extends ItemView {
 
     this.renderTabBar();
     this.surfaceEl = this.contentEl.createDiv({ cls: "ui-mode-surface" });
-
-    // Bottom bar — History + permission toggle
-    const bottomBar = this.contentEl.createDiv({ cls: "ui-mode-bottom-bar" });
-    const historyBtn = bottomBar.createEl("button", { text: "History", cls: "ui-mode-tab-add" });
-    historyBtn.addEventListener("click", () => { this.toggleHistoryPanel().catch(console.error); });
-    const permBtn = bottomBar.createEl("button", {
-      text: this.options.permissionMode === "auto" ? "Auto" : "Manual",
-      cls: "ui-mode-tab-cwd",
-    });
-    permBtn.title = "Toggle permission mode (takes effect for new tabs)";
-    this.permBtnEl = permBtn;
-    permBtn.addEventListener("click", () => {
-      const newMode = this.options.permissionMode === "auto" ? "manual" : "auto";
-      this.options.permissionMode = newMode;
-      permBtn.textContent = newMode === "auto" ? "Auto" : "Manual";
-    });
 
     // Check registry for detach-and-reattach scenarios (e.g., CLI → UI switch)
     const uiMetas = this.registry.list("ui");
@@ -630,6 +606,19 @@ export class UIModeView extends ItemView {
     });
 
     const actions = inputContainer.createDiv({ cls: "ui-mode-actions" });
+    const historyBtn = actions.createEl("button", { text: "History", cls: "ui-mode-tab-add" });
+    historyBtn.addEventListener("click", () => { this.toggleHistoryPanel().catch(console.error); });
+    const permBtn = actions.createEl("button", {
+      text: this.options.permissionMode === "auto" ? "Auto" : "Manual",
+      cls: "ui-mode-tab-cwd",
+    });
+    permBtn.title = "Toggle permission mode (takes effect for new tabs)";
+    this.permBtnEl = permBtn;
+    permBtn.addEventListener("click", () => {
+      const newMode = this.options.permissionMode === "auto" ? "manual" : "auto";
+      this.options.permissionMode = newMode;
+      permBtn.textContent = newMode === "auto" ? "Auto" : "Manual";
+    });
     const sendBtn = actions.createEl("button", { text: "发送", cls: "ui-mode-send-btn" });
     sendBtn.addEventListener("click", () => this.sendMessage());
     sendBtn.disabled = true;
