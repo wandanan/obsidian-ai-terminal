@@ -100,11 +100,12 @@ export class SessionRegistry {
     id: string,
     cwd: string,
     pluginDir: string,
-    callbacks: ClaudeStreamCallbacks
+    callbacks: ClaudeStreamCallbacks,
+    permissionMode: 'manual' | 'auto' = 'auto'
   ): UISessionEntry {
     this.evictIfNeeded("ui");
 
-    const client = new ClaudeSDKProvider(cwd, pluginDir, callbacks);
+    const client = new ClaudeSDKProvider(cwd, pluginDir, callbacks, permissionMode);
 
     const entry: UISessionEntry = {
       id,

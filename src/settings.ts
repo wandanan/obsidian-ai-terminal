@@ -13,6 +13,7 @@ export interface ConversationMeta {
 export interface AIPluginSettings {
   defaultMode: 'terminal' | 'ui';
   preferredTool: string;
+  permissionMode: 'manual' | 'auto';
   terminalCwd: string;
   uiCwd: string;
   recentConversations: ConversationMeta[];
@@ -22,6 +23,7 @@ export interface AIPluginSettings {
 export const DEFAULT_SETTINGS: AIPluginSettings = {
   defaultMode: 'terminal',
   preferredTool: 'claude',
+  permissionMode: 'auto',
   terminalCwd: '',
   uiCwd: '',
   recentConversations: [],
@@ -52,6 +54,20 @@ export class AISettingTab extends PluginSettingTab {
           .setValue(this.plugin.settings.defaultMode)
           .onChange(async (value) => {
             this.plugin.settings.defaultMode = value as 'terminal' | 'ui';
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName('Permission Mode')
+      .setDesc('Manual: approve each tool call. Auto: bypass permissions (uses claude --permission-mode bypass)')
+      .addDropdown(dropdown =>
+        dropdown
+          .addOption('auto', 'Auto (Bypass)')
+          .addOption('manual', 'Manual (Approve each)')
+          .setValue(this.plugin.settings.permissionMode)
+          .onChange(async (value) => {
+            this.plugin.settings.permissionMode = value as 'manual' | 'auto';
             await this.plugin.saveSettings();
           })
       );

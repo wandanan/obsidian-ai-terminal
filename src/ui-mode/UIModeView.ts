@@ -2,9 +2,10 @@
 // Each tab has an independent ClaudeSDKProvider, message history, and UI state.
 // Tab state is preserved across view transitions (UI ↔ CLI) via SessionRegistry.
 
-import { ItemView, WorkspaceLeaf } from "obsidian";
+import { FileSystemAdapter, ItemView, WorkspaceLeaf } from "obsidian";
 import { isPermissionError } from "../utils";
 import { ClaudeSDKProvider } from "./ClaudeSDKProvider";
+import { DirSuggestModal } from "../terminal/dir-suggest-modal";
 import type {
   StreamEvent,
   AssistantEvent,
@@ -59,6 +60,7 @@ interface UIModeOptions {
   pluginDir: string;
   onSwitchToTerminal: () => void;
   registry: SessionRegistry;
+  permissionMode: 'manual' | 'auto';
   recentConversations: ConversationMeta[];
   maxConversations: number;
   onSaveConversations: (convs: ConversationMeta[]) => void;
@@ -545,12 +547,20 @@ export class UIModeView extends ItemView {
     const cwdBtn = actions.createEl("button", { text: "cwd", cls: "ui-mode-tab-cwd" });
     cwdBtn.addEventListener("click", () => {
       const tab = this.getActiveTab();
-      if (tab) {
-        const newCwd = prompt("New working directory:", tab.cwd);
-        if (newCwd && newCwd.trim()) {
-          this.restartUITab(tab.id, newCwd.trim());
+      if (!tab) return;
+      const adapter = this.app.vault.adapter;
+      const vaultRoot = adapter instanceof FileSystemAdapter ? adapter.getBasePath() : "";
+      const modal = new DirSuggestModal(
+        this.app,
+        tab.cwd,
+        vaultRoot,
+        (chosenPath: string) => {
+          if (chosenPath !== tab.cwd) {
+            this.restartUITab(tab.id, chosenPath);
+          }
         }
-      }
+      );
+      modal.open();
     });
 
     const toggleBtn = actions.createEl("button", { text: "CLI", cls: "ui-mode-toggle" });
@@ -611,11 +621,6 @@ export class UIModeView extends ItemView {
     });
 
     const actions = inputContainer.createDiv({ cls: "ui-mode-actions" });
-    const shortcuts = actions.createDiv({ cls: "ui-mode-shortcuts" });
-    ["/compact", "/clear", "/model"].forEach((cmd) => {
-      const btn = shortcuts.createEl("button", { text: cmd, cls: "ui-mode-shortcut-btn" });
-      btn.addEventListener("click", () => { inputEl.value = cmd + " "; inputEl.focus(); });
-    });
     const sendBtn = actions.createEl("button", { text: "发送", cls: "ui-mode-send-btn" });
     sendBtn.addEventListener("click", () => this.sendMessage());
     sendBtn.disabled = true;
@@ -671,7 +676,7 @@ export class UIModeView extends ItemView {
 
     // Create callbacks and register with SessionRegistry
     const callbacks = this.createTabCallbacks(id);
-    const entry = this.registry.createUI(id, cwd, this.options.pluginDir, callbacks);
+    const entry = this.registry.createUI(id, cwd, this.options.pluginDir, callbacks, this.options.permissionMode);
 
     // Build DOM
     const tab = this.buildTab(id, cwd, entry.client);
@@ -805,7 +810,7 @@ export class UIModeView extends ItemView {
 
     // Create new SDK session with new cwd
     const callbacks = this.createTabCallbacks(id);
-    const entry = this.registry.createUI(id, newCwd, this.options.pluginDir, callbacks);
+    const entry = this.registry.createUI(id, newCwd, this.options.pluginDir, callbacks, this.options.permissionMode);
 
     // Build new DOM
     const newTab = this.buildTab(id, newCwd, entry.client);
@@ -1094,7 +1099,12 @@ export class UIModeView extends ItemView {
 
     tab.deniedTools.push(...deniedTools);
     for (const tool of deniedTools) {
-      const parent = tab.currentTurnEl || tab.messagesEl;
+      // Always render inside the active AI turn so the approval card
+      // appears inline with the tool call that triggered it.
+      const parent = tab.currentTurnEl ||
+        (tab.messagesEl.lastElementChild?.classList.contains("ui-ai-turn")
+          ? tab.messagesEl.lastElementChild as HTMLElement
+          : tab.messagesEl);
       renderApprovalCard(parent, tool, {
         onApprove: (t, c) => this.handleTabApprove(tab, t, c),
         onReject: (t, c) => this.handleTabReject(tab, t, c),

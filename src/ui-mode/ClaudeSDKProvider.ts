@@ -60,6 +60,7 @@ export class ClaudeSDKProvider {
   private _cwd: string;
   private _pluginDir: string;
   private _sessionId: string | null = null;
+  private _permissionMode: 'manual' | 'auto';
 
   // 权限审批等待队列
   private pendingApproval: {
@@ -67,10 +68,11 @@ export class ClaudeSDKProvider {
     toolInfo: DeniedToolCall;
   } | null = null;
 
-  constructor(cwd: string, pluginDir: string, callbacks: ClaudeStreamCallbacks) {
+  constructor(cwd: string, pluginDir: string, callbacks: ClaudeStreamCallbacks, permissionMode: 'manual' | 'auto' = 'auto') {
     this._cwd = cwd;
     this._pluginDir = pluginDir;
     this.callbacks = callbacks;
+    this._permissionMode = permissionMode;
   }
 
   get cwd(): string {
@@ -102,10 +104,12 @@ export class ClaudeSDKProvider {
 
     const options: Options & { pathToClaudeCodeExecutable?: string } = {
       cwd: this._cwd,
-      canUseTool: this.handleCanUseTool.bind(this),
       includePartialMessages: true,
       persistSession: true,
     };
+    if (this._permissionMode === 'manual') {
+      options.canUseTool = this.handleCanUseTool.bind(this);
+    }
     if (executablePath) {
       options.pathToClaudeCodeExecutable = executablePath;
     }
@@ -173,10 +177,12 @@ export class ClaudeSDKProvider {
     const options: Options & { pathToClaudeCodeExecutable?: string } = {
       cwd: this._cwd,
       resume: sessionId,
-      canUseTool: this.handleCanUseTool.bind(this),
       includePartialMessages: true,
       persistSession: true,
     };
+    if (this._permissionMode === 'manual') {
+      options.canUseTool = this.handleCanUseTool.bind(this);
+    }
     if (executablePath) {
       options.pathToClaudeCodeExecutable = executablePath;
     }
