@@ -171,7 +171,7 @@ class StreamingPluginValue {
 		const totalMs = Math.round(chunks.length * delayMs) + 1200;
 		this.cleanupTimer = setTimeout(() => {
 			this.decorations = Decoration.none;
-			this.view.dispatch({ effects: [revealEffect.of(-1)] });
+				this.safeDispatch([revealEffect.of(-1)]);
 		}, totalMs);
 	}
 
@@ -225,7 +225,7 @@ class StreamingPluginValue {
 		this.decorations = builder.finish();
 
 		// Dispatch to trigger CM6 re-render
-		this.view.dispatch({ effects: [streamInEffect.of(undefined)] });
+		this.safeDispatch([streamInEffect.of(undefined)]);
 
 		// Cleanup after last animation finishes
 		const lastDelay = numChunks <= firstScreenChunks
@@ -235,7 +235,7 @@ class StreamingPluginValue {
 		this.cleanupTimer = setTimeout(() => {
 			this.isStreamingIn = false;
 			this.decorations = Decoration.none;
-			this.view.dispatch({ effects: [revealEffect.of(-1)] });
+				this.safeDispatch([revealEffect.of(-1)]);
 		}, totalMs);
 	}
 
@@ -244,8 +244,20 @@ class StreamingPluginValue {
 		this.cleanupTimer = null;
 	}
 
+	private isDestroyed = false;
+
 	destroy(): void {
+		this.isDestroyed = true;
 		this.clearTimers();
+	}
+
+	private safeDispatch(effects: StateEffect<unknown>[]): void {
+		if (this.isDestroyed) return;
+		try {
+			this.view.dispatch({ effects });
+		} catch {
+			// Editor view or document may have changed asynchronously
+		}
 	}
 }
 

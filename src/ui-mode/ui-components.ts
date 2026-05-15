@@ -208,8 +208,15 @@ export function removeWaitingIndicator(messagesContainer: HTMLElement): void {
   messagesContainer.querySelectorAll(".ui-waiting").forEach(el => el.remove());
 }
 
+const pendingScrolls = new WeakSet<HTMLElement>();
+
 export function scrollToBottom(messagesContainer: HTMLElement): void {
+  if (!messagesContainer.isConnected) return;
+  if (pendingScrolls.has(messagesContainer)) return;
+  pendingScrolls.add(messagesContainer);
   requestAnimationFrame(() => {
+    pendingScrolls.delete(messagesContainer);
+    if (!messagesContainer.isConnected) return;
     messagesContainer.scrollTop = messagesContainer.scrollHeight;
   });
 }

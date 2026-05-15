@@ -1,10 +1,37 @@
-// polyfills.ts — Electron renderer 兼容层
-// 必须在所有其他模块之前加载（main.ts 第一个 import）
+// polyfills.ts — Electron renderer compatibility layer
+// Must be loaded before all other modules (first import in main.ts)
+
+// ── Patch events.setMaxListeners for AbortSignal cross-realm compat ──
+// The SDK calls events.setMaxListeners(50, abortSignal). In Electron's
+// renderer, the browser's AbortSignal is NOT instanceof Node.js's EventTarget
+// (cross-realm), so the Node.js function throws TypeError. Since browser
+// AbortSignal doesn't need max listener management (no warnings), we filter
+// out non-EventEmitter targets from the call.
+(function patchSetMaxListeners() {
+  try {
+    const events = require("node:events") as any;
+    const orig = events.setMaxListeners;
+    if (typeof orig !== "function") return;
+
+    events.setMaxListeners = function (
+      this: any,
+      n: number,
+      ...targets: any[]
+    ): any {
+      const emitters = targets.filter((t: any) => t instanceof events.EventEmitter);
+      if (emitters.length > 0) {
+        return orig.call(this, n, ...emitters);
+      }
+      // targets are all browser EventTargets (AbortSignal etc.) — no-op
+    };
+  } catch {
+    // require("node:events") unavailable (sandboxed renderer) — skip
+  }
+})();
 
 // ── AbortSignal compat ──
-// SDK 内部 bundles EventEmitter，其 setMaxListeners() 检查
-// target instanceof EventTarget。Electron 旧版中此检查可能失败。
-// 给 AbortSignal.prototype 加必要方法 + window.onerror 兜底。
+// Add Node.js timer-like methods to AbortSignal.prototype so SDK code
+// that calls signal.ref() / signal.unref() / signal.hasRef() doesn't crash.
 (function patchAbortSignal() {
   const sigProto = AbortSignal.prototype as any;
   if (!sigProto.ref) {
@@ -12,9 +39,9 @@
     sigProto.unref = function () { return this; };
     sigProto.hasRef = function () { return true; };
   }
+
   // Last-resort: suppress uncaught AbortSignal compat errors
-  // so the SDK can continue running despite the setMaxListeners failure
-  window.addEventListener("error", (e) => {
+  window.addEventListener("error", (e: ErrorEvent) => {
     if (e.message?.includes("eventTargets")) {
       e.preventDefault();
       e.stopImmediatePropagation();

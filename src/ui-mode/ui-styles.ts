@@ -38,6 +38,19 @@ const CSS_CONTENT = `
   color: var(--text-normal);
   letter-spacing: -0.01em;
 }
+.ui-mode-header-cwd {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+  background: var(--background-modifier-form-field);
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--background-modifier-border);
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .ui-mode-status {
   font-size: 10px;
   padding: 2px 8px;
@@ -77,6 +90,12 @@ const CSS_CONTENT = `
   display: flex;
   flex-direction: column;
   gap: 20px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.ui-mode-messages * {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 /* ═══ Animations ═══ */
@@ -161,7 +180,8 @@ const CSS_CONTENT = `
   gap: 6px;
   cursor: pointer;
   padding: 3px 0;
-  user-select: none;
+  user-select: none !important;
+  -webkit-user-select: none !important;
   color: var(--text-faint);
   transition: color 0.15s ease;
 }
@@ -581,6 +601,14 @@ const CSS_CONTENT = `
 .ui-mode-send-btn:disabled {
   opacity: 0.35;
   cursor: not-allowed;
+}
+.ui-mode-send-btn.stop {
+  background: var(--text-error, #e74c3c);
+  animation: uiPulse 1.4s infinite ease-in-out;
+}
+.ui-mode-send-btn.stop:hover:not(:disabled) {
+  opacity: 0.9;
+  transform: translateY(-1px);
 }
 
 /* ═══ Approval Card ═══ */
