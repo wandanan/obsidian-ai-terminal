@@ -33,6 +33,15 @@
 ### `.gitignore`
 - `pty-bridge.js` → `/pty-bridge.js`（仅根目录忽略，src/ 下的源文件重新跟踪）
 
+### 第二轮修复 (2026-05-15 下午)
+4. **幻读消息（旧会话泄漏）**: View close→reopen 时 `reattachUITab()` 保留旧 `_sessionId` → 第一条消息走 `resume()` 恢复旧会话
+   - 新增 `ClaudeSDKProvider.reset()` 清除 queryHandle + sessionId
+   - `reattachUITab()` 检测 `!client.running` 时调用 `reset()`
+5. **resume 竞态条件导致多轮异常**: `resume()` 用空 prompt 创建 query，init 后再 `streamInput` 发送消息。query 可能在 streamInput 完成前就结束。
+   - 重构 `resume(sessionId, initialMessage?)` 直接接受消息作为 prompt
+   - 移除 `_pendingUserMessage` 两阶段发送机制
+   - `sendMessage()` 和 `streamUserMessage` catch 直接传消息给 `resume()`
+
 ## 编译
 
 - `npm run build`: PASS (119ms, main.js 1.1mb)

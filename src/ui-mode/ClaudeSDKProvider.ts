@@ -32,8 +32,6 @@ export class ClaudeSDKProvider {
   private _pluginDir: string;
   private _sessionId: string | null = null;
   private _permissionMode: 'manual' | 'auto';
-  private _pendingUserMessage: string | null = null;
-
   // 权限审批等待队列
   private pendingApproval: {
     resolve: (result: PermissionResult) => void;
@@ -149,11 +147,10 @@ export class ClaudeSDKProvider {
     }
 
     // Session ended (isRunning false, queryHandle exists) but we have a
-    // persisted session_id — resume and queue the message for after init.
+    // persisted session_id — resume with the message directly as prompt.
     if (this._sessionId) {
-      console.log("[sdk-provider] session ended, resuming and sending:", content.substring(0, 50));
-      this._pendingUserMessage = content;
-      this.resume(this._sessionId);
+      console.log("[sdk-provider] session ended, resuming with message:", content.substring(0, 50));
+      this.resume(this._sessionId, content);
       return;
     }
 
@@ -176,15 +173,14 @@ export class ClaudeSDKProvider {
           })()
         )
         .catch((err) => {
-          const message = err instanceof Error ? err.message : String(err);
-          console.error("[sdk-provider] streamInput async error:", message);
+          const errorMsg = err instanceof Error ? err.message : String(err);
+          console.error("[sdk-provider] streamInput async error:", errorMsg);
           this.callbacks?.onError?.(
-            `消息发送失败: ${message}，正在尝试恢复会话...`
+            `消息发送失败: ${errorMsg}，正在尝试恢复会话...`
           );
-          // Recover by resuming the persisted session instead of losing context
+          // Recover by resuming with the message directly as prompt
           if (this._sessionId) {
-            this._pendingUserMessage = content;
-            this.resume(this._sessionId);
+            this.resume(this._sessionId, content);
           }
         });
     } catch (err: any) {
@@ -195,8 +191,7 @@ export class ClaudeSDKProvider {
         // Resume the persisted session to preserve conversation context,
         // rather than start() which would create a brand-new session.
         if (this._sessionId) {
-          this._pendingUserMessage = content;
-          this.resume(this._sessionId);
+          this.resume(this._sessionId, content);
         } else {
           // First message — no session to preserve, start is fine
           this.start(content);
@@ -208,9 +203,10 @@ export class ClaudeSDKProvider {
   }
 
   /**
-   * 续接已有会话（SDK 通过 resume option 实现）
+   * 续接已有会话，直接以 initialMessage 作为 prompt。
+   * 消除先 resume(空 prompt) 再 streamInput 的竞态条件。
    */
-  resume(sessionId: string): void {
+  resume(sessionId: string, initialMessage?: string): void {
     if (this.queryHandle) {
       this.kill();
     }
@@ -236,14 +232,14 @@ export class ClaudeSDKProvider {
 
     try {
       this.queryHandle = query({
-        prompt: "",
+        prompt: initialMessage || "",
         options,
       });
     } catch (err: any) {
       if (err?.message?.includes("eventTargets")) {
         console.warn("[sdk-provider] resume AbortSignal compat, retrying");
         (options as any).abortController = undefined;
-        this.queryHandle = query({ prompt: "", options });
+        this.queryHandle = query({ prompt: initialMessage || "", options });
       } else {
         throw err;
       }
@@ -275,7 +271,6 @@ export class ClaudeSDKProvider {
   reset(): void {
     this.kill();
     this._sessionId = null;
-    this._pendingUserMessage = null;
   }
 
   dispose(): void {
@@ -459,13 +454,6 @@ export class ClaudeSDKProvider {
             model: msg.model,
           };
           this.callbacks.onInit?.(initEvent);
-
-          // If we just resumed a session with a pending user message, send it now
-          if (this._pendingUserMessage) {
-            const content = this._pendingUserMessage;
-            this._pendingUserMessage = null;
-            this.streamUserMessage(content);
-          }
         }
         break;
       }
