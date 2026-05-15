@@ -1,0 +1,162 @@
+{
+  "timestamp": "2026-05-13T16:25:51.376Z",
+  "summary": {
+    "passed": 24,
+    "failed": 2,
+    "errors": 0,
+    "consoleErrors": 8,
+    "interactive": {
+      "passed": 8,
+      "total": 7,
+      "details": [
+        {
+          "element": "Add Tab \"+\" button",
+          "result": "PASS"
+        },
+        {
+          "element": "Tab click switch",
+          "result": "PASS"
+        },
+        {
+          "element": "Close Tab \"x\" button",
+          "result": "PASS"
+        },
+        {
+          "element": "Input textarea",
+          "result": "PASS"
+        },
+        {
+          "element": "Send button",
+          "result": "PASS"
+        },
+        {
+          "element": "CLI toggle button",
+          "result": "PASS"
+        },
+        {
+          "element": "CWD button",
+          "result": "PASS"
+        },
+        {
+          "element": "DOM Structure",
+          "result": "PASS"
+        }
+      ]
+    }
+  },
+  "passed": [
+    "Interactive: Add Tab \"+\" button",
+    "Interactive: Tab click switch",
+    "Interactive: Close Tab \"x\" button",
+    "Interactive: Input textarea",
+    "Interactive: Send button",
+    "Interactive: CLI toggle button",
+    "Interactive: CWD button",
+    "Interactive: DOM structure validation (tab bar, +, cwd, CLI, close btn)",
+    "TC-A06-E2E-001: Initial tab exists",
+    "TC-A06-E2E-001: Tab 0 click switches correctly",
+    "TC-A06-E2E-001: Tab 1 click switches correctly",
+    "TC-A06-E2E-001: Tab 2 click switches correctly",
+    "TC-A06-E2E-002: Tab-1 input accept",
+    "TC-A06-E2E-002: Tab-2 input accept",
+    "TC-A06-E2E-002: Tab-1 input preserved after tab switch",
+    "TC-A06-E2E-002: Tab-2 input preserved",
+    "TC-A06-E2E-003: Closed tab ID no longer in tabs list",
+    "TC-A06-E2E-003: Auto-switched to neighbor tab",
+    "TC-A06-E2E-004: New tab auto-created after closing last",
+    "TC-A06-E2E-004: New tab has valid message container",
+    "TC-A06-E2E-004: New tab accepts input",
+    "TC-A06-E2E-005: Tabs preserved after mode switch (count >= 2)",
+    "TC-A06-E2E-005: All original tab IDs preserved after mode switch",
+    "TC-A06-E2E-005: Active tab is set after mode switch"
+  ],
+  "failed": [
+    "TC-A06-E2E-001: Expected 3 tabs, got 4",
+    "TC-A06-E2E-003: Expected 2 tabs, got 3"
+  ],
+  "consoleErrors": [
+    {
+      "type": "pageerror",
+      "text": "The \"eventTargets\" argument must be an instance of EventEmitter or EventTarget. Received an instance of AbortSignal",
+      "stack": "TypeError: The \"eventTargets\" argument must be an instance of EventEmitter or EventTarget. Received an instance of AbortSignal\n    at EventEmitter.setMaxListeners (node:events:331:17)\n    at Ah (plugin:obsidian-ai-terminal:936:27866)\n    at ah (plugin:obsidian-ai-terminal:1013:38814)\n    at Tu (plugin:obsidian-ai-terminal:1014:1171)\n    at na.start (plugin:obsidian-ai-terminal:1014:2467)\n    at es.addUITab (plugin:obsidian-ai-terminal:911:4553)\n    at HTMLButtonElement.eval (plugin:obsidian-ai-terminal:911:1770)\n    at eval (eval at evaluate (:302:30), <anonymous>:8:14)\n    at eval (eval at evaluate (:302:30), <anonymous>:11:5)\n    at eval (<anonymous>)",
+      "timestamp": 1778689512303
+    },
+    {
+      "type": "pageerror",
+      "text": "The \"eventTargets\" argument must be an instance of EventEmitter or EventTarget. Received an instance of AbortSignal",
+      "stack": "TypeError: The \"eventTargets\" argument must be an instance of EventEmitter or EventTarget. Received an instance of AbortSignal\n    at EventEmitter.setMaxListeners (node:events:331:17)\n    at Ah (plugin:obsidian-ai-terminal:936:27866)\n    at ah (plugin:obsidian-ai-terminal:1013:38814)\n    at Tu (plugin:obsidian-ai-terminal:1014:1171)\n    at na.start (plugin:obsidian-ai-terminal:1014:2467)\n    at es.addUITab (plugin:obsidian-ai-terminal:911:4553)\n    at HTMLButtonElement.eval (plugin:obsidian-ai-terminal:911:1770)\n    at eval (eval at evaluate (:302:30), <anonymous>:8:14)\n    at eval (eval at evaluate (:302:30), <anonymous>:11:5)\n    at eval (<anonymous>)",
+      "timestamp": 1778689513333
+    },
+    {
+      "type": "pageerror",
+      "text": "prompt() is not supported.",
+      "stack": "Error: prompt() is not supported.\n    at window.prompt (node:electron/js2c/renderer_init:2:32782)\n    at HTMLButtonElement.eval (plugin:obsidian-ai-terminal:911:1922)\n    at eval (eval at evaluate (:302:30), <anonymous>:8:14)\n    at eval (eval at evaluate (:302:30), <anonymous>:11:5)\n    at eval (<anonymous>)\n    at UtilityScript.evaluate (<anonymous>:302:30)\n    at UtilityScript.<anonymous> (<anonymous>:1:44)",
+      "timestamp": 1778689519405
+    },
+    {
+      "type": "pageerror",
+      "text": "The \"eventTargets\" argument must be an instance of EventEmitter or EventTarget. Received an instance of AbortSignal",
+      "stack": "TypeError: The \"eventTargets\" argument must be an instance of EventEmitter or EventTarget. Received an instance of AbortSignal\n    at EventEmitter.setMaxListeners (node:events:331:17)\n    at Ah (plugin:obsidian-ai-terminal:936:27866)\n    at ah (plugin:obsidian-ai-terminal:1013:38814)\n    at Tu (plugin:obsidian-ai-terminal:1014:1171)\n    at na.start (plugin:obsidian-ai-terminal:1014:2467)\n    at es.addUITab (plugin:obsidian-ai-terminal:911:4553)\n    at HTMLButtonElement.eval (plugin:obsidian-ai-terminal:911:1770)\n    at eval (eval at evaluate (:302:30), <anonymous>:8:14)\n    at eval (eval at evaluate (:302:30), <anonymous>:11:5)\n    at eval (<anonymous>)",
+      "timestamp": 1778689522944
+    },
+    {
+      "type": "pageerror",
+      "text": "The \"eventTargets\" argument must be an instance of EventEmitter or EventTarget. Received an instance of AbortSignal",
+      "stack": "TypeError: The \"eventTargets\" argument must be an instance of EventEmitter or EventTarget. Received an instance of AbortSignal\n    at EventEmitter.setMaxListeners (node:events:331:17)\n    at Ah (plugin:obsidian-ai-terminal:936:27866)\n    at ah (plugin:obsidian-ai-terminal:1013:38814)\n    at Tu (plugin:obsidian-ai-terminal:1014:1171)\n    at na.start (plugin:obsidian-ai-terminal:1014:2467)\n    at es.addUITab (plugin:obsidian-ai-terminal:911:4553)\n    at HTMLButtonElement.eval (plugin:obsidian-ai-terminal:911:1770)\n    at eval (eval at evaluate (:302:30), <anonymous>:8:14)\n    at eval (eval at evaluate (:302:30), <anonymous>:11:5)\n    at eval (<anonymous>)",
+      "timestamp": 1778689523950
+    },
+    {
+      "type": "pageerror",
+      "text": "The \"eventTargets\" argument must be an instance of EventEmitter or EventTarget. Received an instance of AbortSignal",
+      "stack": "TypeError: The \"eventTargets\" argument must be an instance of EventEmitter or EventTarget. Received an instance of AbortSignal\n    at EventEmitter.setMaxListeners (node:events:331:17)\n    at Ah (plugin:obsidian-ai-terminal:936:27866)\n    at ah (plugin:obsidian-ai-terminal:1013:38814)\n    at Tu (plugin:obsidian-ai-terminal:1014:1171)\n    at na.start (plugin:obsidian-ai-terminal:1014:2467)\n    at es.addUITab (plugin:obsidian-ai-terminal:911:4553)\n    at es.closeUITab (plugin:obsidian-ai-terminal:911:5655)\n    at HTMLButtonElement.eval (plugin:obsidian-ai-terminal:911:2459)\n    at eval (eval at evaluate (:302:30), <anonymous>:10:16)\n    at eval (eval at evaluate (:302:30), <anonymous>:13:5)",
+      "timestamp": 1778689533535
+    },
+    {
+      "type": "pageerror",
+      "text": "The \"eventTargets\" argument must be an instance of EventEmitter or EventTarget. Received an instance of AbortSignal",
+      "stack": "TypeError: The \"eventTargets\" argument must be an instance of EventEmitter or EventTarget. Received an instance of AbortSignal\n    at EventEmitter.setMaxListeners (node:events:331:17)\n    at Ah (plugin:obsidian-ai-terminal:936:27866)\n    at ah (plugin:obsidian-ai-terminal:1013:38814)\n    at Tu (plugin:obsidian-ai-terminal:1014:1171)\n    at na.start (plugin:obsidian-ai-terminal:1014:2467)\n    at es.addUITab (plugin:obsidian-ai-terminal:911:4553)\n    at HTMLButtonElement.eval (plugin:obsidian-ai-terminal:911:1770)\n    at eval (eval at evaluate (:302:30), <anonymous>:8:14)\n    at eval (eval at evaluate (:302:30), <anonymous>:11:5)\n    at eval (<anonymous>)",
+      "timestamp": 1778689536063
+    },
+    {
+      "type": "pageerror",
+      "text": "The \"eventTargets\" argument must be an instance of EventEmitter or EventTarget. Received an instance of AbortSignal",
+      "stack": "TypeError: The \"eventTargets\" argument must be an instance of EventEmitter or EventTarget. Received an instance of AbortSignal\n    at EventEmitter.setMaxListeners (node:events:331:17)\n    at Ah (plugin:obsidian-ai-terminal:936:27866)\n    at ah (plugin:obsidian-ai-terminal:1013:38814)\n    at Tu (plugin:obsidian-ai-terminal:1014:1171)\n    at na.start (plugin:obsidian-ai-terminal:1014:2467)\n    at es.addUITab (plugin:obsidian-ai-terminal:911:4553)\n    at HTMLButtonElement.eval (plugin:obsidian-ai-terminal:911:1770)\n    at eval (eval at evaluate (:302:30), <anonymous>:8:14)\n    at eval (eval at evaluate (:302:30), <anonymous>:11:5)\n    at eval (<anonymous>)",
+      "timestamp": 1778689545618
+    }
+  ],
+  "interactiveDetails": [
+    {
+      "element": "Add Tab \"+\" button",
+      "result": "PASS"
+    },
+    {
+      "element": "Tab click switch",
+      "result": "PASS"
+    },
+    {
+      "element": "Close Tab \"x\" button",
+      "result": "PASS"
+    },
+    {
+      "element": "Input textarea",
+      "result": "PASS"
+    },
+    {
+      "element": "Send button",
+      "result": "PASS"
+    },
+    {
+      "element": "CLI toggle button",
+      "result": "PASS"
+    },
+    {
+      "element": "CWD button",
+      "result": "PASS"
+    },
+    {
+      "element": "DOM Structure",
+      "result": "PASS"
+    }
+  ],
+  "elapsed": 43683
+}

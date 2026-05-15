@@ -1,0 +1,32 @@
+{
+  "timestamp": "2026-05-13T15:18:50.343Z",
+  "summary": {
+    "passed": 7,
+    "failed": 0,
+    "errors": 0,
+    "consoleErrors": 2
+  },
+  "passed": [
+    "TC-A04-E2E-001: Two tabs exist",
+    "TC-A04-E2E-001: Tabs exist after switch",
+    "TC-A04-E2E-001: All tabs preserved with same IDs",
+    "TC-A04-E2E-002: Tab recreated after close (closeTab + auto create)",
+    "TC-A04-E2E-003: Same tab ID preserved",
+    "TC-A04-E2E-004: New tab auto-created",
+    "TC-A04-E2E-004: Terminal accepts input"
+  ],
+  "failed": [],
+  "consoleErrors": [
+    {
+      "type": "error",
+      "text": "Failed to open view TypeError: The \"eventTargets\" argument must be an instance of EventEmitter or EventTarget. Received an instance of AbortSignal\n    at EventEmitter.setMaxListeners (node:events:331:17)\n    at mh (plugin:obsidian-ai-terminal:41:27866)\n    at Kd (plugin:obsidian-ai-terminal:118:38814)\n    at bu (plugin:obsidian-ai-terminal:119:1171)\n    at Vi.start (plugin:obsidian-ai-terminal:119:2467)\n    at Xs.onOpen (plugin:obsidian-ai-terminal:877:9211)\n    at Xs.<anonymous> (app://obsidian.md/app.js:1:1048480)\n    at app://obsidian.md/app.js:1:258511\n    at Object.next (app://obsidian.md/app.js:1:258616)\n    at app://obsidian.md/app.js:1:257532",
+      "timestamp": 1778685491513
+    },
+    {
+      "type": "error",
+      "text": "Failed to open view TypeError: The \"eventTargets\" argument must be an instance of EventEmitter or EventTarget. Received an instance of AbortSignal\n    at EventEmitter.setMaxListeners (node:events:331:17)\n    at mh (plugin:obsidian-ai-terminal:41:27866)\n    at Kd (plugin:obsidian-ai-terminal:118:38814)\n    at bu (plugin:obsidian-ai-terminal:119:1171)\n    at Vi.start (plugin:obsidian-ai-terminal:119:2467)\n    at Xs.onOpen (plugin:obsidian-ai-terminal:877:9211)\n    at Xs.<anonymous> (app://obsidian.md/app.js:1:1048480)\n    at app://obsidian.md/app.js:1:258511\n    at Object.next (app://obsidian.md/app.js:1:258616)\n    at app://obsidian.md/app.js:1:257532",
+      "timestamp": 1778685523122
+    }
+  ],
+  "elapsed": 42416
+}

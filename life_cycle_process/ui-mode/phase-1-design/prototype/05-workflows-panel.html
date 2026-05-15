@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>工作流 — UI Mode Prototype</title>
+  <link rel="stylesheet" href="shared.css">
+</head>
+<body>
+  <div class="prototype-wrapper">
+
+    <!-- Top Bar -->
+    <div class="top-bar">
+      <a href="index.html" class="agent-badge" style="text-decoration:none;">
+        <span class="signal-dot"></span>
+        Claude
+      </a>
+      <div class="mode-switcher">
+        <button class="mode-btn" onclick="window.location.href='01-chat-mode.html'">对话</button>
+        <button class="mode-btn" onclick="window.location.href='03-terminal-mode.html'">终端</button>
+      </div>
+      <div class="top-bar-actions">
+        <button class="icon-btn" title="返回对话" onclick="window.location.href='01-chat-mode.html'">&#10005;</button>
+      </div>
+    </div>
+
+    <!-- Capability Panel -->
+    <div class="capability-panel">
+
+      <div class="panel-header">
+        <h3>能力面板</h3>
+        <a href="01-chat-mode.html" class="panel-close" title="关闭面板">&#10005;</a>
+      </div>
+
+      <!-- Tabs -->
+      <div class="tab-bar">
+        <button class="tab-btn" onclick="window.location.href='04-capabilities-panel.html'">技能库</button>
+        <button class="tab-btn active">工作流</button>
+        <button class="tab-btn" onclick="window.location.href='06-memory-panel.html'">记忆</button>
+      </div>
+
+      <div class="tab-content">
+
+        <div class="search-wrapper" style="margin-bottom: var(--space-md);">
+          <input type="text" class="search-input" placeholder="Search workflows...">
+        </div>
+
+        <div class="workflow-grid">
+
+          <div class="workflow-card" onclick="this.classList.toggle('expanded')">
+            <div class="workflow-card-title">Iterate Draft</div>
+            <div class="workflow-card-desc">多轮迭代优化草稿内容，从初稿到终稿</div>
+            <div class="workflow-card-meta">
+              <span>3 steps</span>
+              <span>|</span>
+              <span>草稿</span>
+            </div>
+            <div class="workflow-card-detail">
+              <div class="workflow-step">
+                <span class="workflow-step-num">1</span>
+                <span>分析草稿结构和论点</span>
+              </div>
+              <div class="workflow-step">
+                <span class="workflow-step-num">2</span>
+                <span>补充缺失论据和细节</span>
+              </div>
+              <div class="workflow-step">
+                <span class="workflow-step-num">3</span>
+                <span>润色语言，生成终稿</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="workflow-card" onclick="this.classList.toggle('expanded')">
+            <div class="workflow-card-title">Code Refactor</div>
+            <div class="workflow-card-desc">分析代码结构，提出重构方案并执行</div>
+            <div class="workflow-card-meta">
+              <span>5 steps</span>
+              <span>|</span>
+              <span>代码</span>
+            </div>
+            <div class="workflow-card-detail">
+              <div class="workflow-step">
+                <span class="workflow-step-num">1</span>
+                <span>扫描代码结构和依赖</span>
+              </div>
+              <div class="workflow-step">
+                <span class="workflow-step-num">2</span>
+                <span>识别 code smell 和重复</span>
+              </div>
+              <div class="workflow-step">
+                <span class="workflow-step-num">3</span>
+                <span>生成重构方案</span>
+              </div>
+              <div class="workflow-step">
+                <span class="workflow-step-num">4</span>
+                <span>执行重构（需审批）</span>
+              </div>
+              <div class="workflow-step">
+                <span class="workflow-step-num">5</span>
+                <span>运行测试验证</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="workflow-card" onclick="this.classList.toggle('expanded')">
+            <div class="workflow-card-title">Doc Generate</div>
+            <div class="workflow-card-desc">从代码自动生成结构化文档</div>
+            <div class="workflow-card-meta">
+              <span>2 steps</span>
+              <span>|</span>
+              <span>文档</span>
+            </div>
+            <div class="workflow-card-detail">
+              <div class="workflow-step">
+                <span class="workflow-step-num">1</span>
+                <span>提取代码注释和签名</span>
+              </div>
+              <div class="workflow-step">
+                <span class="workflow-step-num">2</span>
+                <span>生成 Markdown 文档</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="workflow-card" onclick="this.classList.toggle('expanded')">
+            <div class="workflow-card-title">Test Suite</div>
+            <div class="workflow-card-desc">为选定模块生成完整测试套件</div>
+            <div class="workflow-card-meta">
+              <span>4 steps</span>
+              <span>|</span>
+              <span>测试</span>
+            </div>
+            <div class="workflow-card-detail">
+              <div class="workflow-step">
+                <span class="workflow-step-num">1</span>
+                <span>分析函数签名和逻辑分支</span>
+              </div>
+              <div class="workflow-step">
+                <span class="workflow-step-num">2</span>
+                <span>生成正常流程测试</span>
+              </div>
+              <div class="workflow-step">
+                <span class="workflow-step-num">3</span>
+                <span>生成边界和异常测试</span>
+              </div>
+              <div class="workflow-step">
+                <span class="workflow-step-num">4</span>
+                <span>运行测试并修复失败</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="workflow-card" onclick="this.classList.toggle('expanded')">
+            <div class="workflow-card-title">Brainstorm</div>
+            <div class="workflow-card-desc">围绕主题发散思维，整理创意点</div>
+            <div class="workflow-card-meta">
+              <span>3 steps</span>
+              <span>|</span>
+              <span>创意</span>
+            </div>
+            <div class="workflow-card-detail">
+              <div class="workflow-step">
+                <span class="workflow-step-num">1</span>
+                <span>围绕主题自由发散</span>
+              </div>
+              <div class="workflow-step">
+                <span class="workflow-step-num">2</span>
+                <span>聚类整理创意点</span>
+              </div>
+              <div class="workflow-step">
+                <span class="workflow-step-num">3</span>
+                <span>筛选可行性并排序</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="workflow-card" onclick="this.classList.toggle('expanded')">
+            <div class="workflow-card-title">PR Review</div>
+            <div class="workflow-card-desc">审查 Pull Request，生成结构化反馈</div>
+            <div class="workflow-card-meta">
+              <span>4 steps</span>
+              <span>|</span>
+              <span>协作</span>
+            </div>
+            <div class="workflow-card-detail">
+              <div class="workflow-step">
+                <span class="workflow-step-num">1</span>
+                <span>获取 PR diff 和描述</span>
+              </div>
+              <div class="workflow-step">
+                <span class="workflow-step-num">2</span>
+                <span>逐文件分析变更</span>
+              </div>
+              <div class="workflow-step">
+                <span class="workflow-step-num">3</span>
+                <span>检查风格和安全问题</span>
+              </div>
+              <div class="workflow-step">
+                <span class="workflow-step-num">4</span>
+                <span>生成 Review 评论</span>
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+      </div>
+    </div>
+
+  </div>
+<script>
+(function() {
+  var btn = document.createElement('button');
+  btn.className = 'theme-toggle';
+  btn.title = '切换主题';
+  function update() {
+    var light = document.documentElement.classList.contains('light');
+    btn.textContent = light ? '☾' : '☀';
+  }
+  btn.onclick = function() {
+    document.documentElement.classList.toggle('light');
+    update();
+  };
+  update();
+  document.body.appendChild(btn);
+})();
+</script>
+</body>
+</html>

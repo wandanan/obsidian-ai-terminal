@@ -221,6 +221,19 @@ export function scrollToBottom(messagesContainer: HTMLElement): void {
   });
 }
 
+// ─── ToolCard rendering (expanded detail view) ───
+
+export function renderToolCard(toolName: string, input: Record<string, unknown>, status: 'running' | 'success' | 'error'): HTMLElement {
+  const card = document.createElement('div');
+  card.className = 'tool-card';
+  const header = card.createDiv({ cls: 'tool-card-header' });
+  header.createSpan({ text: toolName, cls: 'tool-card-name' });
+  header.createSpan({ text: status, cls: `tool-status-icon ${status}` });
+  const body = card.createDiv({ cls: 'tool-card-body' });
+  body.textContent = JSON.stringify(input, null, 2);
+  return card;
+}
+
 // ─── Re-export icons for convenience ───
 
 export { svgLoader, svgCheckCircle, svgXCircle, svgRefreshCw } from "./ui-icons";

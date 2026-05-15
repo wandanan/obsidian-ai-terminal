@@ -143,3 +143,57 @@ export interface ClaudeStreamCallbacks {
   onError?: (error: string) => void;
   onExit?: (code: number | null) => void;
 }
+
+// ─── UI Mode 扩展类型 ───
+
+export type NoteType = 'draft' | 'code' | 'graph' | 'empty';
+
+export interface NoteContext {
+  type: NoteType;
+  filePath: string;
+  fileName: string;
+  lineCount: number;
+  language?: string;
+  tags?: string[];
+}
+
+export interface QuickActionDef {
+  id: string;
+  label: string;
+  prompt: string;
+  noteTypes: NoteType[];
+}
+
+export interface SlashCommandDef {
+  id: string;
+  label: string;
+  description: string;
+  category: 'system' | 'skill' | 'memory';
+}
+
+export interface FileMention {
+  path: string;
+  name: string;
+}
+
+export interface OutgoingMessage {
+  text: string;
+  mentions: FileMention[];
+}
+
+export interface MenuItem {
+  id: string;
+  label: string;
+  description?: string;
+  icon?: string;
+}
+
+export type MenuState = 'closed' | 'open';
+
+export interface InputState {
+  text: string;
+  mentions: FileMention[];
+  activeMenu: 'slash' | 'at' | 'cap' | null;
+  highlightedIndex: number;
+  isSending: boolean;
+}

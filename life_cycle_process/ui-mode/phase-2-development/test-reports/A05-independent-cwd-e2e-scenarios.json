@@ -1,0 +1,63 @@
+{
+  "task": "A05 — Independent CWD Wiring",
+  "date": "2026-05-13",
+  "scenarios": [
+    {
+      "id": "TC-A05-E2E-001",
+      "name": "Terminal and UI have independent CWDs",
+      "description": "Terminal CWD and UI CWD are stored separately and do not interfere with each other",
+      "priority": "P0",
+      "steps": [
+        "Open TerminalView and set a tab cwd to /vault/project-a (via openDirPicker)",
+        "Switch to UIModeView with settings.uiCwd = /vault/project-b",
+        "Verify UI cwd is /vault/project-b (not /vault/project-a)",
+        "Modify UI cwd",
+        "Switch back to TerminalView and verify terminal cwd is still /vault/project-a"
+      ],
+      "expectedResult": "CWDs remain independent across views"
+    },
+    {
+      "id": "TC-A05-E2E-002",
+      "name": "View switching does not transfer CWD",
+      "description": "Switching between terminal and UI views does not pass cwd between them",
+      "priority": "P0",
+      "steps": [
+        "Set terminalCwd = /vault/project-a and uiCwd = /vault/project-b in settings",
+        "Open TerminalView, verify cwd starts as /vault/project-a",
+        "Switch to UIModeView via leaf.setViewState",
+        "Verify UI does not inherit terminal's cwd",
+        "Switch back to TerminalView",
+        "Verify terminal cwd unchanged"
+      ],
+      "expectedResult": "No cwd leaking between views"
+    },
+    {
+      "id": "TC-A05-E2E-003",
+      "name": "First open initializes CWD to vault root",
+      "description": "When plugin is first installed, empty cwd settings are initialized to vault root",
+      "priority": "P1",
+      "steps": [
+        "Verify settings.terminalCwd and settings.uiCwd are initially empty",
+        "Open TerminalView via command",
+        "Verify settings.terminalCwd is now set (non-empty, points to vault root)",
+        "Open UIModeView via command",
+        "Verify settings.uiCwd is now set (non-empty, points to vault root)"
+      ],
+      "expectedResult": "CWD initialized to vault root on first use"
+    },
+    {
+      "id": "TC-A05-E2E-004",
+      "name": "CWD persists across restarts",
+      "description": "CWD settings survive Obsidian restart via data.json persistence",
+      "priority": "P0",
+      "steps": [
+        "Set terminalCwd = /vault/my-project and uiCwd = /vault/ai-tasks in settings",
+        "Verify settings are saved (settings.terminalCwd === /vault/my-project, settings.uiCwd === /vault/ai-tasks)",
+        "Verify data.json contains the values (simulate by checking settings directly)",
+        "Open TerminalView, verify new tab cwd uses settings.terminalCwd",
+        "Open UIModeView, verify UI cwd uses settings.uiCwd"
+      ],
+      "expectedResult": "CWD settings are stored and reused"
+    }
+  ]
+}

@@ -2,7 +2,7 @@
 // Each tab has an independent ClaudeSDKProvider, message history, and UI state.
 // Tab state is preserved across view transitions (UI ↔ CLI) via SessionRegistry.
 
-import { FileSystemAdapter, ItemView, WorkspaceLeaf } from "obsidian";
+import { FileSystemAdapter, ItemView, WorkspaceLeaf, MarkdownView } from "obsidian";
 import { isPermissionError } from "../utils";
 import { ClaudeSDKProvider } from "./ClaudeSDKProvider";
 import { DirSuggestModal } from "../terminal/dir-suggest-modal";
@@ -17,8 +17,12 @@ import type {
   SystemInitEvent,
   ToolResultEvent,
   DeniedToolCall,
+  FileMention,
 } from "./claude-types";
 import { loadStyles } from "./ui-styles";
+import { loadThemeTokens } from "./theme/tokens";
+import { svgSettings, svgSkills, svgWorkflow, svgMemory } from "./ui-icons";
+import { TERMINAL_VIEW_TYPE } from "../terminal/terminal-view";
 import {
   addUserMessage,
   addSystemMessage,
@@ -43,6 +47,12 @@ import {
 import { escapeHtml } from "./ui-markdown";
 import { SessionRegistry } from "../core/session-registry";
 import type { UISessionEntry } from "../core/session-registry";
+import { InputManager } from "./input/InputManager";
+import { SkillsPanel, DEFAULT_SKILLS } from "./capabilities/SkillsPanel";
+import { WorkflowsPanel, DEFAULT_WORKFLOWS } from "./capabilities/WorkflowsPanel";
+import { MemoryPanel, DEFAULT_MEMORY } from "./capabilities/MemoryPanel";
+import { NoteTypeDetector } from "./context/NoteTypeDetector";
+import { QuickActions } from "./context/QuickActions";
 export const UI_MODE_VIEW_TYPE = "ai-terminal-ui-mode";
 
 // ── Module-level message store (survives view recreation) ──
@@ -90,8 +100,8 @@ interface UITab {
   messagesEl: HTMLDivElement;
   inputEl: HTMLTextAreaElement;
   sendBtn: HTMLButtonElement;
-  headerStatusEl: HTMLElement;
-  headerCwdEl: HTMLElement;
+  headerStatusEl: HTMLElement | null;
+  headerCwdEl: HTMLElement | null;
 
   // Streaming state
   streamingState: StreamingState | null;
@@ -130,8 +140,8 @@ const TAB_BAR_CSS = `
 .ai-terminal-ui-mode .ui-mode-tab-bar {
   display: flex;
   align-items: center;
-  background: var(--background-secondary);
-  border-bottom: 1px solid var(--background-modifier-border);
+  background: var(--color-bg-alt);
+  border-bottom: 1px solid var(--color-border);
   padding: 0 4px;
   min-height: 34px;
   gap: 2px;
@@ -161,7 +171,7 @@ const TAB_BAR_CSS = `
   padding: 5px 10px;
   font-size: 12px;
   cursor: pointer;
-  color: var(--text-muted);
+  color: var(--color-text-muted);
   border: 1px solid transparent;
   border-bottom: none;
   border-radius: 6px 6px 0 0;
@@ -172,13 +182,14 @@ const TAB_BAR_CSS = `
   background: transparent;
 }
 .ai-terminal-ui-mode .ui-mode-tab-btn:hover {
-  background: var(--background-modifier-hover);
-  color: var(--text-normal);
+  background: var(--color-surface-hover);
+  color: var(--color-text);
 }
 .ai-terminal-ui-mode .ui-mode-tab-btn.active {
-  background: var(--background-primary);
-  color: var(--text-normal);
-  border-color: var(--background-modifier-border);
+  background: var(--color-bg);
+  color: var(--color-accent);
+  border-color: var(--color-border-accent);
+  border-bottom: 2px solid var(--color-accent);
 }
 .ai-terminal-ui-mode .ui-mode-tab-btn-notify::after {
   content: '';
@@ -188,7 +199,7 @@ const TAB_BAR_CSS = `
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--text-warning, #d4a017);
+  background: var(--color-warning);
 }
 .ai-terminal-ui-mode .ui-mode-tab-label {
   font-size: 12px;
@@ -202,7 +213,7 @@ const TAB_BAR_CSS = `
   line-height: 1;
   border: none;
   background: transparent;
-  color: var(--text-faint);
+  color: var(--color-text-muted);
   cursor: pointer;
   border-radius: 3px;
   margin-left: 2px;
@@ -213,8 +224,8 @@ const TAB_BAR_CSS = `
   opacity: 1;
 }
 .ai-terminal-ui-mode .ui-mode-tab-close:hover {
-  background: var(--background-modifier-hover);
-  color: var(--text-normal);
+  background: var(--color-surface-hover);
+  color: var(--color-text);
 }
 .ai-terminal-ui-mode .ui-mode-tab-add,
 .ai-terminal-ui-mode .ui-mode-tab-cwd {
@@ -223,15 +234,15 @@ const TAB_BAR_CSS = `
   line-height: 1.4;
   border: 1px solid transparent;
   background: transparent;
-  color: var(--text-muted);
+  color: var(--color-text-muted);
   cursor: pointer;
   border-radius: 4px;
 }
 .ai-terminal-ui-mode .ui-mode-tab-add:hover,
 .ai-terminal-ui-mode .ui-mode-tab-cwd:hover {
-  background: var(--background-modifier-hover);
-  color: var(--text-normal);
-  border-color: var(--background-modifier-border);
+  background: var(--color-surface-hover);
+  color: var(--color-text);
+  border-color: var(--color-border);
 }
 .ai-terminal-ui-mode .ui-mode-surface {
   flex: 1;
@@ -251,10 +262,10 @@ const TAB_BAR_CSS = `
 .ai-terminal-ui-mode .ui-mode-tab-rename-input {
   font-size: 12px;
   padding: 1px 4px;
-  border: 1px solid var(--interactive-accent);
+  border: 1px solid var(--color-accent);
   border-radius: 3px;
-  background: var(--background-primary);
-  color: var(--text-normal);
+  background: var(--color-bg);
+  color: var(--color-text);
   outline: none;
   width: 100px;
   font-family: inherit;
@@ -276,8 +287,8 @@ const TAB_BAR_CSS = `
   left: 4px;
   width: 360px;
   max-height: 420px;
-  background: var(--background-primary);
-  border: 1px solid var(--background-modifier-border);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
   border-radius: 8px;
   box-shadow: 0 8px 24px rgba(0,0,0,0.15);
   z-index: 1000;
@@ -290,43 +301,43 @@ const TAB_BAR_CSS = `
   justify-content: space-between;
   align-items: center;
   padding: 10px 14px;
-  border-bottom: 1px solid var(--background-modifier-border);
+  border-bottom: 1px solid var(--color-border);
 }
 .ai-terminal-ui-mode .ui-mode-history-title {
   font-size: 14px;
   font-weight: 600;
-  color: var(--text-normal);
+  color: var(--color-text);
 }
 .ai-terminal-ui-mode .ui-mode-history-close {
   padding: 2px 6px;
   font-size: 16px;
   border: none;
   background: transparent;
-  color: var(--text-muted);
+  color: var(--color-text-muted);
   cursor: pointer;
   border-radius: 4px;
 }
 .ai-terminal-ui-mode .ui-mode-history-close:hover {
-  background: var(--background-modifier-hover);
-  color: var(--text-normal);
+  background: var(--color-surface-hover);
+  color: var(--color-text);
 }
 .ai-terminal-ui-mode .ui-mode-history-search {
   padding: 8px 14px;
-  border-bottom: 1px solid var(--background-modifier-border);
+  border-bottom: 1px solid var(--color-border);
 }
 .ai-terminal-ui-mode .ui-mode-history-search input {
   width: 100%;
   padding: 6px 10px;
   border-radius: 6px;
-  border: 1px solid var(--background-modifier-border);
-  background: var(--background-secondary);
-  color: var(--text-normal);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-alt);
+  color: var(--color-text);
   font-size: 12px;
   outline: none;
   box-sizing: border-box;
 }
 .ai-terminal-ui-mode .ui-mode-history-search input:focus {
-  border-color: var(--interactive-accent);
+  border-color: var(--color-accent);
 }
 .ai-terminal-ui-mode .ui-mode-history-list {
   flex: 1;
@@ -338,12 +349,12 @@ const TAB_BAR_CSS = `
   align-items: flex-start;
   padding: 10px 14px;
   cursor: pointer;
-  border-bottom: 1px solid var(--background-modifier-border);
+  border-bottom: 1px solid var(--color-border);
   transition: background 0.1s ease;
   gap: 10px;
 }
 .ai-terminal-ui-mode .ui-mode-history-item:hover {
-  background: var(--background-modifier-hover);
+  background: var(--color-surface-hover);
 }
 .ai-terminal-ui-mode .ui-mode-history-item-icon {
   font-size: 14px;
@@ -357,14 +368,14 @@ const TAB_BAR_CSS = `
 .ai-terminal-ui-mode .ui-mode-history-item-title {
   font-size: 13px;
   font-weight: 600;
-  color: var(--text-normal);
+  color: var(--color-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .ai-terminal-ui-mode .ui-mode-history-item-meta {
   font-size: 11px;
-  color: var(--text-muted);
+  color: var(--color-text-muted);
   margin-top: 2px;
   display: flex;
   gap: 8px;
@@ -372,7 +383,7 @@ const TAB_BAR_CSS = `
 .ai-terminal-ui-mode .ui-mode-history-item-cwd {
   font-family: var(--font-monospace);
   font-size: 10px;
-  color: var(--text-faint);
+  color: var(--color-text-muted);
   margin-top: 2px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -380,7 +391,7 @@ const TAB_BAR_CSS = `
 }
 .ai-terminal-ui-mode .ui-mode-history-item-preview {
   font-size: 11px;
-  color: var(--text-faint);
+  color: var(--color-text-muted);
   margin-top: 4px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -392,7 +403,7 @@ const TAB_BAR_CSS = `
   font-size: 14px;
   border: none;
   background: transparent;
-  color: var(--text-faint);
+  color: var(--color-text-muted);
   cursor: pointer;
   border-radius: 4px;
   flex-shrink: 0;
@@ -403,13 +414,13 @@ const TAB_BAR_CSS = `
   opacity: 1;
 }
 .ai-terminal-ui-mode .ui-mode-history-item-delete:hover {
-  background: var(--background-modifier-hover);
-  color: var(--text-error);
+  background: var(--color-surface-hover);
+  color: var(--color-danger);
 }
 .ai-terminal-ui-mode .ui-mode-history-empty {
   padding: 24px;
   text-align: center;
-  color: var(--text-faint);
+  color: var(--color-text-muted);
   font-size: 12px;
 }
 .ai-terminal-ui-mode .ui-mode-commands-overlay {
@@ -427,8 +438,8 @@ const TAB_BAR_CSS = `
   left: 4px;
   width: 320px;
   max-height: 360px;
-  background: var(--background-primary);
-  border: 1px solid var(--background-modifier-border);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
   border-radius: 8px;
   box-shadow: 0 8px 24px rgba(0,0,0,0.15);
   z-index: 1000;
@@ -441,43 +452,43 @@ const TAB_BAR_CSS = `
   justify-content: space-between;
   align-items: center;
   padding: 10px 14px;
-  border-bottom: 1px solid var(--background-modifier-border);
+  border-bottom: 1px solid var(--color-border);
 }
 .ai-terminal-ui-mode .ui-mode-commands-title {
   font-size: 14px;
   font-weight: 600;
-  color: var(--text-normal);
+  color: var(--color-text);
 }
 .ai-terminal-ui-mode .ui-mode-commands-close {
   padding: 2px 6px;
   font-size: 16px;
   border: none;
   background: transparent;
-  color: var(--text-muted);
+  color: var(--color-text-muted);
   cursor: pointer;
   border-radius: 4px;
 }
 .ai-terminal-ui-mode .ui-mode-commands-close:hover {
-  background: var(--background-modifier-hover);
-  color: var(--text-normal);
+  background: var(--color-surface-hover);
+  color: var(--color-text);
 }
 .ai-terminal-ui-mode .ui-mode-commands-search {
   padding: 8px 14px;
-  border-bottom: 1px solid var(--background-modifier-border);
+  border-bottom: 1px solid var(--color-border);
 }
 .ai-terminal-ui-mode .ui-mode-commands-search input {
   width: 100%;
   padding: 6px 10px;
   border-radius: 6px;
-  border: 1px solid var(--background-modifier-border);
-  background: var(--background-secondary);
-  color: var(--text-normal);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-alt);
+  color: var(--color-text);
   font-size: 12px;
   outline: none;
   box-sizing: border-box;
 }
 .ai-terminal-ui-mode .ui-mode-commands-search input:focus {
-  border-color: var(--interactive-accent);
+  border-color: var(--color-accent);
 }
 .ai-terminal-ui-mode .ui-mode-commands-list {
   flex: 1;
@@ -489,23 +500,23 @@ const TAB_BAR_CSS = `
   align-items: center;
   padding: 8px 14px;
   cursor: pointer;
-  border-bottom: 1px solid var(--background-modifier-border);
+  border-bottom: 1px solid var(--color-border);
   transition: background 0.1s ease;
   gap: 10px;
 }
 .ai-terminal-ui-mode .ui-mode-commands-item:hover {
-  background: var(--background-modifier-hover);
+  background: var(--color-surface-hover);
 }
 .ai-terminal-ui-mode .ui-mode-commands-item-name {
   font-size: 13px;
   font-weight: 600;
-  color: var(--text-normal);
+  color: var(--color-text);
   font-family: var(--font-monospace);
 }
 .ai-terminal-ui-mode .ui-mode-commands-empty {
   padding: 24px;
   text-align: center;
-  color: var(--text-faint);
+  color: var(--color-text-muted);
   font-size: 12px;
 }
 `;
@@ -533,7 +544,20 @@ export class UIModeView extends ItemView {
   private tabButtonsContainer!: HTMLDivElement;
   private surfaceEl!: HTMLDivElement;
   private cwdBtnEl!: HTMLButtonElement;
-  private permBtnEl!: HTMLButtonElement;
+  private topBarSignalDotEl!: HTMLSpanElement;
+
+  // New module instances (C11 integration)
+  private inputManager: InputManager | null = null;
+  private skillsPanel: SkillsPanel | null = null;
+  private workflowsPanel: WorkflowsPanel | null = null;
+  private memoryPanel: MemoryPanel | null = null;
+  private noteTypeDetector: NoteTypeDetector | null = null;
+  private quickActions: QuickActions | null = null;
+  private contextSectionEl: HTMLDivElement | null = null;
+  private skillsPopupEl: HTMLDivElement | null = null;
+  private workflowsPopupEl: HTMLDivElement | null = null;
+  private memoryPopupEl: HTMLDivElement | null = null;
+  private activeCapPopup: 'skills' | 'workflows' | 'memory' | null = null;
 
   // Word rotator lists (shared across tabs)
   private _outputWords = [
@@ -559,6 +583,11 @@ export class UIModeView extends ItemView {
 
   async onOpen(): Promise<void> {
     const doc = this.contentEl.ownerDocument || document;
+
+    // 1. Inject design tokens (idempotent)
+    loadThemeTokens(doc);
+
+    // 2. Inject component styles (idempotent, calls loadThemeTokens internally)
     loadStyles(doc);
 
     // Inject tab bar styles once
@@ -572,7 +601,16 @@ export class UIModeView extends ItemView {
     this.contentEl.empty();
     this.contentEl.addClass("ai-terminal-ui-mode");
 
+    // 3. TopBar (existing)
+    this.renderTopBar();
+
+    // 4. TabBar (existing)
     this.renderTabBar();
+
+    // 5. ContextSection (new — between TabBar and ChatArea)
+    this.renderContextSection();
+
+    // 6. ChatArea (existing surface with per-tab containers)
     this.surfaceEl = this.contentEl.createDiv({ cls: "ui-mode-surface" });
 
     // Check registry for detach-and-reattach scenarios (e.g., CLI → UI switch)
@@ -598,14 +636,21 @@ export class UIModeView extends ItemView {
     if (this.tabs.length === 0) {
       this.addUITab(this.options.cwd);
     }
+
+    // 7. InputZone (new — view-level input with /, @, and capability popups)
+    this.renderInputZone();
+
+    // 8. Register workspace events for context-aware features
+    this.registerWorkspaceEvents();
   }
 
   async onClose(): Promise<void> {
     // Save DOM content and detach sessions (SDK persists session data automatically)
+    const currentInputValue = this.inputManager?.inputElement.value ?? '';
     for (const tab of this.tabs) {
       savedTabsContent.set(tab.id, {
         messagesHtml: tab.messagesEl.innerHTML,
-        inputValue: tab.inputEl.value,
+        inputValue: currentInputValue,
       });
       tab.client.detach();
       this.registry.detach(tab.id);
@@ -617,6 +662,21 @@ export class UIModeView extends ItemView {
     // Close panels if open
     this.closeHistoryPanel();
     this.closeCommandsPanel();
+
+    // Cleanup new modules (C11)
+    // Note: workspace event listener is auto-cleaned by registerEvent()
+    this.inputManager?.dispose();
+    this.inputManager = null;
+    this.skillsPanel = null;
+    this.workflowsPanel = null;
+    this.memoryPanel = null;
+    this.noteTypeDetector = null;
+    this.quickActions = null;
+    this.contextSectionEl = null;
+    this.skillsPopupEl = null;
+    this.workflowsPopupEl = null;
+    this.memoryPopupEl = null;
+    this.activeCapPopup = null;
   }
 
   // ─── Tab Bar Rendering ───
@@ -629,26 +689,323 @@ export class UIModeView extends ItemView {
 
     const addBtn = actions.createEl("button", { text: "+", cls: "ui-mode-tab-add" });
     addBtn.addEventListener("click", () => this.addUITab(this.options.cwd));
+  }
 
-    const cwdBtn = actions.createEl("button", { text: "workspace", cls: "ui-mode-tab-cwd" });
+  // ─── TopBar Rendering ───
+
+  private renderTopBar(): void {
+    const topBar = this.contentEl.createDiv({ cls: "top-bar" });
+
+    // Agent badge: signal dot + name
+    const badge = topBar.createEl("a", { cls: "agent-badge" });
+    this.topBarSignalDotEl = badge.createSpan({ cls: "signal-dot" });
+    badge.createSpan({ text: "Claude" });
+
+    // Mode switcher
+    const switcher = topBar.createDiv({ cls: "mode-switcher" });
+    const dialogBtn = switcher.createEl("button", { text: "对话", cls: "mode-btn active" });
+    const terminalBtn = switcher.createEl("button", { text: "终端", cls: "mode-btn" });
+    terminalBtn.addEventListener("click", () => this.switchToTerminal());
+
+    // Actions: History | Commands | workspace | theme | settings
+    const actions = topBar.createDiv({ cls: "top-bar-actions" });
+
+    // History button
+    const historyBtn = actions.createEl("button", { cls: "icon-btn" });
+    historyBtn.title = "历史会话";
+    historyBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>`;
+    historyBtn.addEventListener("click", () => { this.toggleHistoryPanel().catch(console.error); });
+
+    // Commands button
+    const commandsBtn = actions.createEl("button", { cls: "icon-btn" });
+    commandsBtn.title = "命令列表";
+    commandsBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>`;
+    commandsBtn.addEventListener("click", () => { this.toggleCommandsPanel(); });
+
+    // Workspace (cwd) button
+    const cwdBtn = actions.createEl("button", { cls: "icon-btn" });
+    cwdBtn.title = this.options.cwd || "workspace";
+    cwdBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`;
     this.cwdBtnEl = cwdBtn;
-    cwdBtn.title = this.options.cwd || "";
     cwdBtn.addEventListener("click", () => {
       const adapter = this.app.vault.adapter;
       const vaultRoot = adapter instanceof FileSystemAdapter ? adapter.getBasePath() : "";
       const modal = new DirSuggestModal(
-        this.app,
-        this.options.cwd,
-        vaultRoot,
-        (chosenPath: string) => {
-          this.addUITab(chosenPath);
-        }
+        this.app, this.options.cwd, vaultRoot,
+        (chosenPath: string) => { this.addUITab(chosenPath); }
       );
       modal.open();
     });
 
-    const toggleBtn = actions.createEl("button", { text: "CLI", cls: "ui-mode-toggle" });
-    toggleBtn.addEventListener("click", () => this.options.onSwitchToTerminal());
+    // Theme toggle
+    const themeBtn = actions.createEl("button", { cls: "icon-btn" });
+    themeBtn.title = "切换主题";
+    themeBtn.textContent = "☾";
+    themeBtn.addEventListener("click", () => {
+      const html = document.documentElement;
+      html.classList.toggle("light");
+      themeBtn.textContent = html.classList.contains("light") ? "☀" : "☾";
+    });
+    const html = document.documentElement;
+    themeBtn.textContent = html.classList.contains("light") ? "☀" : "☾";
+
+    // Settings
+    const settingsBtn = actions.createEl("button", { cls: "icon-btn" });
+    settingsBtn.title = "设置";
+    settingsBtn.innerHTML = svgSettings();
+    settingsBtn.addEventListener("click", () => {
+      (this.app as any).setting.open();
+      (this.app as any).setting.openTabById("obsidian-ai-terminal");
+    });
+  }
+
+  private switchToTerminal(): void {
+    const activeTab = this.getActiveTab();
+    const entry = activeTab
+      ? this.registry.getEntry<UISessionEntry>(activeTab.id)
+      : undefined;
+    const sessionId = entry?.sessionId;
+    this.leaf.setViewState({
+      type: TERMINAL_VIEW_TYPE,
+      state: sessionId ? { sessionId } : {},
+    });
+  }
+
+  // ─── Context Section (C11) ───
+
+  private renderContextSection(): void {
+    this.contextSectionEl = this.contentEl.createDiv({ cls: 'context-section' });
+    this.contextSectionEl.style.display = 'none';
+
+    this.noteTypeDetector = new NoteTypeDetector(this.app);
+    this.quickActions = new QuickActions(this.contextSectionEl);
+
+    this.quickActions.onAction((action) => {
+      const activeTab = this.getActiveTab();
+      if (activeTab) {
+        activeTab.inputEl.value = action.prompt;
+        this.handleSend(activeTab);
+      }
+    });
+
+    this.noteTypeDetector.onContextChange((ctx) => {
+      if (ctx) {
+        this.contextSectionEl!.style.display = '';
+        this.quickActions!.update(ctx);
+      } else {
+        this.contextSectionEl!.style.display = 'none';
+      }
+    });
+  }
+
+  // ─── Input Zone (C11) ───
+
+  private renderInputZone(): void {
+    const containerEl = this.contentEl.createDiv({ cls: 'input-zone' });
+
+    // Capability popup container (positioned absolutely above input)
+    const popupContainer = containerEl.createDiv({ cls: 'cap-popup-container' });
+    popupContainer.style.position = 'relative';
+
+    // Skills popup
+    this.skillsPopupEl = popupContainer.createDiv({ cls: 'cap-popup' });
+    this.skillsPanel = new SkillsPanel(this.skillsPopupEl);
+    this.skillsPanel.onToggle((id, enabled) => {
+      const cmd = enabled ? `/skill activate ${id}` : `/skill deactivate ${id}`;
+      const activeTab = this.getActiveTab();
+      if (activeTab) {
+        activeTab.inputEl.value = cmd;
+        this.handleSend(activeTab);
+      }
+    });
+
+    // Workflows popup
+    this.workflowsPopupEl = popupContainer.createDiv({ cls: 'cap-popup' });
+    this.workflowsPanel = new WorkflowsPanel(this.workflowsPopupEl);
+    this.workflowsPanel.onTrigger((id) => {
+      const wf = DEFAULT_WORKFLOWS.find(w => w.id === id);
+      if (wf) {
+        const prompt = `请执行工作流「${wf.name}」: ${wf.commands.join(' → ')}`;
+        const activeTab = this.getActiveTab();
+        if (activeTab) {
+          activeTab.inputEl.value = prompt;
+          this.handleSend(activeTab);
+        }
+      }
+      // Close popup after trigger
+      if (this.activeCapPopup) this.toggleCapPopup(this.activeCapPopup);
+    });
+
+    // Memory popup
+    this.memoryPopupEl = popupContainer.createDiv({ cls: 'cap-popup' });
+    this.memoryPanel = new MemoryPanel(this.memoryPopupEl);
+    this.memoryPanel.onAdd((label) => {
+      const activeTab = this.getActiveTab();
+      if (activeTab) {
+        activeTab.inputEl.value = `/memory add "${label}"`;
+        this.handleSend(activeTab);
+      }
+    });
+    this.memoryPanel.onRemove((id) => {
+      const entry = DEFAULT_MEMORY.find(m => m.id === id);
+      if (entry) {
+        const activeTab = this.getActiveTab();
+        if (activeTab) {
+          activeTab.inputEl.value = `/memory remove "${entry.label}"`;
+          this.handleSend(activeTab);
+        }
+      }
+    });
+
+    // InputToolbar (capability panel trigger buttons)
+    const toolbar = containerEl.createDiv({ cls: 'input-toolbar' });
+    this.createToolBtn(toolbar, '技能', svgSkills(), 'skills');
+    this.createToolBtn(toolbar, '工作流', svgWorkflow(), 'workflows');
+    this.createToolBtn(toolbar, '记忆', svgMemory(), 'memory');
+
+    // InputManager (handles textarea, send, / and @ triggers)
+    this.inputManager = new InputManager(containerEl, this.app, {
+      onSend: (text: string, mentions: FileMention[]) => {
+        const activeTab = this.getActiveTab();
+        if (activeTab) {
+          // Prepend mention paths as context
+          let message = text;
+          if (mentions.length > 0) {
+            const files = mentions.map(m => `@${m.path}`).join(' ');
+            message = `${files} ${text}`;
+          }
+          this.inputManager!.inputElement.value = message;
+          this.handleSend(activeTab);
+        }
+      },
+      onSlashCommand: (cmd) => {
+        // Slash command selected — input already updated by InputManager
+      },
+      onEscape: () => {
+        // Close capability popup if open
+        if (this.activeCapPopup) this.toggleCapPopup(this.activeCapPopup);
+      },
+    });
+
+    // Sync shared input/send references to all tabs
+    const sharedInput = this.inputManager.inputElement;
+    const sharedSend = this.inputManager.sendButton;
+    for (const tab of this.tabs) {
+      tab.inputEl = sharedInput;
+      tab.sendBtn = sharedSend;
+    }
+
+    // Click outside closes capability popups
+    this.registerDomEvent(document, 'click', (e: MouseEvent) => {
+      const target = e.target as HTMLElement;
+      if (this.activeCapPopup && !target.closest('.cap-popup') && !target.closest('.tool-btn')) {
+        this.toggleCapPopup(this.activeCapPopup);
+      }
+    });
+  }
+
+  private createToolBtn(parent: HTMLElement, label: string, icon: string, type: 'skills' | 'workflows' | 'memory'): void {
+    const btn = parent.createEl('button', { cls: 'tool-btn' });
+    btn.setAttribute('data-type', type);
+    btn.innerHTML = icon + ' ' + label;
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.toggleCapPopup(type);
+    });
+  }
+
+  // ─── Capability Popup Toggle (C11) ───
+
+  private toggleCapPopup(type: 'skills' | 'workflows' | 'memory'): void {
+    const popups: Record<string, HTMLDivElement | null> = {
+      skills: this.skillsPopupEl,
+      workflows: this.workflowsPopupEl,
+      memory: this.memoryPopupEl,
+    };
+
+    // Close other popups
+    for (const [key, popup] of Object.entries(popups)) {
+      if (key !== type) {
+        popup?.classList.remove('show');
+        const otherBtn = this.contentEl.querySelector(`.tool-btn[data-type="${key}"]`);
+        otherBtn?.classList.remove('active');
+      }
+    }
+
+    // Toggle target popup
+    const targetPopup = popups[type];
+    const isActive = targetPopup?.classList.contains('show');
+    targetPopup?.classList.toggle('show', !isActive);
+    const targetBtn = this.contentEl.querySelector(`.tool-btn[data-type="${type}"]`);
+    targetBtn?.classList.toggle('active', !isActive);
+    this.activeCapPopup = isActive ? null : type;
+
+    // Render popup content on first open
+    if (!isActive) {
+      this.renderCapPopupContent(type);
+    }
+  }
+
+  private renderCapPopupContent(type: 'skills' | 'workflows' | 'memory'): void {
+    switch (type) {
+      case 'skills':
+        this.skillsPanel?.renderPopup(this.skillsPopupEl!, DEFAULT_SKILLS);
+        break;
+      case 'workflows':
+        this.workflowsPanel?.renderPopup(this.workflowsPopupEl!, DEFAULT_WORKFLOWS);
+        break;
+      case 'memory':
+        this.memoryPanel?.renderPopup(this.memoryPopupEl!, DEFAULT_MEMORY);
+        break;
+    }
+  }
+
+  // ─── Workspace Events (C11) ───
+
+  private registerWorkspaceEvents(): void {
+    // Use Obsidian's registerEvent for automatic cleanup on view close
+    this.registerEvent(
+      this.app.workspace.on('active-leaf-change', () => {
+        const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+        if (view && this.noteTypeDetector) {
+          this.noteTypeDetector.detect(view);
+        }
+      })
+    );
+
+    // Document-level Escape handler for closing capability popups
+    // (InputManager only catches Escape when textarea is focused)
+    this.registerDomEvent(document, 'keydown', (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && this.activeCapPopup) {
+        e.preventDefault();
+        this.toggleCapPopup(this.activeCapPopup);
+        this.inputManager?.focus();
+      }
+    });
+  }
+
+  // ─── Send helper for InputManager integration (C11) ───
+
+  private handleSend(tab: UITab): void {
+    const inputEl = this.inputManager?.inputElement;
+    if (!inputEl) return;
+
+    if (tab.isProcessing) {
+      // Queue or ignore when processing
+      const text = inputEl.value.trim();
+      if (!text) return;
+      if (tab.messageQueue.length >= 3) {
+        addSystemMessage(tab.messagesEl, '排队已满（最多3条），请等候');
+        return;
+      }
+      tab.messageQueue.push(text);
+      addUserMessage(tab.messagesEl, text);
+      inputEl.value = '';
+      inputEl.style.height = 'auto';
+      addSystemMessage(tab.messagesEl, `消息已排队 (${tab.messageQueue.length}/3)`);
+      return;
+    }
+    this.sendMessage();
   }
 
   private renderTabButton(id: string): { tabBtnEl: HTMLDivElement; closeBtnEl: HTMLButtonElement } {
@@ -683,70 +1040,8 @@ export class UIModeView extends ItemView {
     const containerEl = this.surfaceEl.createDiv({ cls: "ui-mode-tab-container" });
     containerEl.style.display = "none";
 
-    // Header
-    const header = containerEl.createDiv({ cls: "ui-mode-header" });
-    const titleGroup = header.createDiv({ cls: "ui-mode-header-left" });
-    titleGroup.createEl("span", { text: this.options.toolName, cls: "ui-mode-title" });
-    const headerCwdEl = titleGroup.createEl("span", { cls: "ui-mode-header-cwd", text: this.folderName(cwd) });
-    const headerStatusEl = titleGroup.createEl("span", { cls: "ui-mode-status", text: "connecting" });
-
     // Messages container
     const messagesEl = containerEl.createDiv({ cls: "ui-mode-messages" });
-
-    // Input area
-    const inputContainer = containerEl.createDiv({ cls: "ui-mode-input-container" });
-
-    const inputEl = inputContainer.createEl("textarea", {
-      cls: "ui-mode-input",
-      placeholder: `发送消息给 ${this.options.toolName}...`,
-    });
-    inputEl.addEventListener("input", () => {
-      inputEl.style.height = "auto";
-      inputEl.style.height = Math.min(200, inputEl.scrollHeight) + "px";
-    });
-    inputEl.addEventListener("compositionstart", () => {
-      const tab = this.getTab(id);
-      if (tab) tab.isComposing = true;
-    });
-    inputEl.addEventListener("compositionend", () => {
-      const tab = this.getTab(id);
-      if (tab) tab.isComposing = false;
-    });
-    inputEl.addEventListener("keydown", (e) => {
-      const composing = e.isComposing || (e as KeyboardEvent & { keyCode?: number }).keyCode === 229;
-      const tab = this.getTab(id);
-      if (composing || tab?.isComposing) return;
-      if (e.key === "Enter" && !e.shiftKey) {
-        e.preventDefault();
-        this.handleSendOrAbort();
-      } else if (e.key === "Escape") {
-        this.abortCurrentTab();
-      }
-    });
-
-    const actions = inputContainer.createDiv({ cls: "ui-mode-actions" });
-    actions.style.display = "flex";
-    actions.style.alignItems = "center";
-    actions.style.gap = "6px";
-    const sendBtn = actions.createEl("button", { text: "发送", cls: "ui-mode-send-btn" });
-    sendBtn.addEventListener("click", () => this.handleSendOrAbort());
-    sendBtn.disabled = true;
-    const historyBtn = actions.createEl("button", { text: "History", cls: "ui-mode-tab-add" });
-    historyBtn.style.cssText = "margin-left: auto;";
-    historyBtn.addEventListener("click", () => { this.toggleHistoryPanel().catch(console.error); });
-    const commandsBtn = actions.createEl("button", { text: "Commands", cls: "ui-mode-tab-add" });
-    commandsBtn.addEventListener("click", () => { this.toggleCommandsPanel(); });
-    const permBtn = actions.createEl("button", {
-      text: this.options.permissionMode === "auto" ? "Auto" : "Manual",
-      cls: "ui-mode-tab-cwd",
-    });
-    permBtn.title = "Toggle permission mode (takes effect for new tabs)";
-    this.permBtnEl = permBtn;
-    permBtn.addEventListener("click", () => {
-      const newMode = this.options.permissionMode === "auto" ? "manual" : "auto";
-      this.options.permissionMode = newMode;
-      permBtn.textContent = newMode === "auto" ? "Auto" : "Manual";
-    });
 
     // Tab button
     const { tabBtnEl, closeBtnEl } = this.renderTabButton(id);
@@ -764,10 +1059,10 @@ export class UIModeView extends ItemView {
       lastActivityAt: Date.now(),
       containerEl,
       messagesEl,
-      inputEl,
-      sendBtn,
-      headerStatusEl,
-      headerCwdEl,
+      inputEl: null as unknown as HTMLTextAreaElement, // synced by InputManager after creation
+      sendBtn: null as unknown as HTMLButtonElement,   // synced by InputManager after creation
+      headerStatusEl: null,
+      headerCwdEl: null,
       streamingState: null,
       turnCount: 0,
       isProcessing: false,
@@ -820,17 +1115,14 @@ export class UIModeView extends ItemView {
         entry.client.resumeSession(resumeSessionId);
       } else {
         // Don't auto-start — wait for user's first message
-        tab.sendBtn.disabled = false;
-        tab.headerStatusEl.textContent = "ready";
-        tab.headerStatusEl.addClass("ui-status-connected");
+        this.inputManager?.setSendEnabled(true);
         addSystemMessage(tab.messagesEl, `${this.options.toolName} 就绪，输入消息开始对话`);
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       console.error("[ui-mode] addUITab start error:", message);
       addSystemMessage(tab.messagesEl, `启动失败: ${message}`);
-      tab.headerStatusEl.textContent = "error";
-      tab.sendBtn.disabled = true;
+      this.inputManager?.setSendEnabled(false);
     }
 
     return id;
@@ -859,7 +1151,7 @@ export class UIModeView extends ItemView {
     const saved = savedTabsContent.get(id);
     if (saved && entry.client.running) {
       tab.messagesEl.innerHTML = saved.messagesHtml;
-      tab.inputEl.value = saved.inputValue;
+      if (this.inputManager) this.inputManager.inputElement.value = saved.inputValue;
       scrollToBottom(tab.messagesEl);
     } else if (saved && !entry.client.running) {
       // Old session was reset — clear saved content to prevent phantom messages
@@ -869,10 +1161,9 @@ export class UIModeView extends ItemView {
     }
 
     // Already connected session — enable send button and update status
-    tab.sendBtn.disabled = false;
-    tab.headerStatusEl.textContent = entry.client.running ? "connected" : "ready";
+    this.inputManager?.setSendEnabled(true);
     if (entry.client.running) {
-      tab.headerStatusEl.addClass("ui-status-connected");
+      this.topBarSignalDotEl?.addClass("connected");
     }
 
     this.tabs.push(tab);
@@ -893,7 +1184,7 @@ export class UIModeView extends ItemView {
     tab.containerEl.style.display = "flex";
     tab.tabBtnEl.addClass("active");
     tab.tabBtnEl.removeClass("ui-mode-tab-btn-notify");
-    tab.inputEl?.focus();
+    this.inputManager?.focus();
 
     // Update cwd button tooltip to reflect active tab's working directory
     if (this.cwdBtnEl) {
@@ -973,9 +1264,8 @@ export class UIModeView extends ItemView {
     scrollToBottom(newTab.messagesEl);
 
     // Ready for user input — don't auto-start the model
-    newTab.sendBtn.disabled = false;
-    newTab.headerStatusEl.textContent = "ready";
-    newTab.headerStatusEl.addClass("ui-status-connected");
+    this.inputManager?.setSendEnabled(true);
+    this.topBarSignalDotEl?.addClass("connected");
 
     if (wasActive) {
       this.switchToUITab(id);
@@ -1001,9 +1291,10 @@ export class UIModeView extends ItemView {
 
   private sendMessage(): void {
     const tab = this.getActiveTab();
-    if (!tab) return;
+    if (!tab || !this.inputManager) return;
 
-    const text = tab.inputEl.value.trim();
+    const inputEl = this.inputManager.inputElement;
+    const text = inputEl.value.trim();
     if (!text) return;
 
     // Auto-title from first message
@@ -1017,15 +1308,15 @@ export class UIModeView extends ItemView {
       }
       tab.messageQueue.push(text);
       addUserMessage(tab.messagesEl, text);
-      tab.inputEl.value = "";
-      tab.inputEl.style.height = "auto";
+      inputEl.value = "";
+      inputEl.style.height = "auto";
       addSystemMessage(tab.messagesEl, `消息已排队 (${tab.messageQueue.length}/3)`);
       return;
     }
 
     addUserMessage(tab.messagesEl, text);
-    tab.inputEl.value = "";
-    tab.inputEl.style.height = "auto";
+    inputEl.value = "";
+    inputEl.style.height = "auto";
     tab.turnActive = false;
     tab.deniedTools = [];
     showWaitingIndicator(tab.messagesEl);
@@ -1045,9 +1336,9 @@ export class UIModeView extends ItemView {
 
   private handleSendOrAbort(): void {
     const tab = this.getActiveTab();
-    if (!tab) return;
+    if (!tab || !this.inputManager) return;
     if (tab.isProcessing) {
-      if (tab.inputEl.value.trim()) {
+      if (this.inputManager.inputElement.value.trim()) {
         this.sendMessage();
       } else {
         this.abortCurrentTab();
@@ -1058,13 +1349,8 @@ export class UIModeView extends ItemView {
   }
 
   private updateSendBtnState(tab: UITab): void {
-    if (tab.isProcessing) {
-      tab.sendBtn.textContent = "停止";
-      tab.sendBtn.addClass("stop");
-    } else {
-      tab.sendBtn.textContent = "发送";
-      tab.sendBtn.removeClass("stop");
-    }
+    if (!this.inputManager) return;
+    this.inputManager.setStopMode(tab.isProcessing);
   }
 
   private abortCurrentTab(): void {
@@ -1074,7 +1360,7 @@ export class UIModeView extends ItemView {
     tab.client.kill();
     tab.messageQueue = [];
     this.resetTabToIdle(tab, "已终止回复");
-    tab.inputEl.focus();
+    this.inputManager?.focus();
   }
 
   // ─── Status Bar (per-tab) ───
@@ -1129,9 +1415,8 @@ export class UIModeView extends ItemView {
     if (!tab) return;
 
     this.registry.updateUISessionId(tabId, event.session_id);
-    tab.headerStatusEl.textContent = "connected";
-    tab.headerStatusEl.addClass("ui-status-connected");
-    tab.sendBtn.disabled = false;
+    this.topBarSignalDotEl?.addClass("connected");
+    this.inputManager?.setSendEnabled(true);
     tab.slashCommands = event.slash_commands ?? [];
     if (tab.turnCount === 0) {
       addSystemMessage(
@@ -1459,7 +1744,7 @@ export class UIModeView extends ItemView {
         `完成 · $${cost.toFixed(4)} · ${event.duration_ms}ms`,
       );
     }
-    tab.sendBtn.disabled = false;
+    this.inputManager?.setSendEnabled(true);
     this.updateSendBtnState(tab);
     this.drainMessageQueue(tab);
   }
@@ -1498,10 +1783,9 @@ export class UIModeView extends ItemView {
     const tab = this.getTab(tabId);
     if (!tab) return;
     this.clearStatusTracking(tab);
-    tab.headerStatusEl.textContent = "disconnected";
-    tab.headerStatusEl.removeClass("ui-status-connected");
+    this.topBarSignalDotEl?.removeClass("connected");
     tab.isProcessing = false;
-    tab.sendBtn.disabled = false;
+    this.inputManager?.setSendEnabled(true);
     this.updateSendBtnState(tab);
   }
 
@@ -1515,7 +1799,7 @@ export class UIModeView extends ItemView {
     tab.compToolsRef.el = null;
     tab.compContentRef.el = null;
     tab.currentToolRowRef.el = null;
-    tab.sendBtn.disabled = false;
+    this.inputManager?.setSendEnabled(true);
     this.updateSendBtnState(tab);
     if (message) addSystemMessage(tab.messagesEl, message);
   }
@@ -1764,11 +2048,10 @@ export class UIModeView extends ItemView {
         const item = listEl.createDiv({ cls: "ui-mode-commands-item" });
         item.createSpan({ cls: "ui-mode-commands-item-name", text: cmd });
         item.addEventListener("click", () => {
-          const tab = this.activeTabId ? this.getTab(this.activeTabId) : null;
-          if (tab) {
-            tab.inputEl.value = cmd + " ";
-            tab.inputEl.focus();
-            tab.inputEl.dispatchEvent(new Event("input"));
+          if (this.inputManager) {
+            this.inputManager.inputElement.value = cmd + " ";
+            this.inputManager.focus();
+            this.inputManager.inputElement.dispatchEvent(new Event("input"));
           }
           this.closeCommandsPanel();
         });

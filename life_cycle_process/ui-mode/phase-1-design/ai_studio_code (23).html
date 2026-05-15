@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Claude Code Obsidian 插件原型对比</title>
+<style>
+    :root {
+        --bg-main: #1e1e1e;
+        --bg-panel: #252526;
+        --bg-input: #2d2d2d;
+        --border-color: #3e3e42;
+        --text-main: #cccccc;
+        --text-muted: #858585;
+        --accent-purple: #7c3aed;
+        --accent-purple-hover: #6d28d9;
+        --accent-green: #10b981;
+        --accent-orange: #f59e0b;
+        --border-radius: 8px;
+    }
+
+    body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        background-color: #111;
+        color: var(--text-main);
+        display: flex;
+        justify-content: center;
+        gap: 40px;
+        padding: 40px;
+        margin: 0;
+        box-sizing: border-box;
+    }
+
+    .mockup-container {
+        width: 400px;
+        background-color: var(--bg-main);
+        border: 1px solid var(--border-color);
+        border-radius: 12px;
+        display: flex;
+        flex-direction: column;
+        height: 800px;
+        box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        overflow: hidden;
+    }
+
+    .header-title {
+        text-align: center;
+        margin-bottom: 20px;
+        color: var(--text-muted);
+        font-size: 14px;
+        font-weight: bold;
+    }
+
+    /* 顶部状态栏 */
+    .top-bar {
+        padding: 12px 16px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        border-bottom: 1px solid var(--border-color);
+        background-color: var(--bg-panel);
+    }
+
+    .workspace-tag {
+        background: #333;
+        padding: 4px 10px;
+        border-radius: 4px;
+        font-size: 12px;
+    }
+
+    .status-indicator {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        padding: 4px 10px;
+        border-radius: 12px;
+        border: 1px solid #333;
+    }
+    .status-indicator.ready { color: var(--accent-green); border-color: rgba(16, 185, 129, 0.3); background: rgba(16, 185, 129, 0.1); }
+    .status-indicator.agent { color: #d8b4fe; border-color: rgba(124, 58, 237, 0.5); background: rgba(124, 58, 237, 0.2); }
+    .dot { width: 6px; height: 6px; border-radius: 50%; }
+    .dot.green { background-color: var(--accent-green); }
+    .dot.purple { background-color: #d8b4fe; }
+
+    /* 聊天区 */
+    .chat-area {
+        flex: 1;
+        padding: 16px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+    }
+
+    .empty-state {
+        text-align: center;
+        color: var(--text-muted);
+        margin-top: 50%;
+        transform: translateY(-50%);
+        font-size: 14px;
+    }
+
+    /* AI 消息气泡 (新版) */
+    .ai-message {
+        background-color: rgba(124, 58, 237, 0.05);
+        border: 1px solid rgba(124, 58, 237, 0.2);
+        padding: 16px;
+        border-radius: var(--border-radius);
+    }
+    .context-hint {
+        font-size: 12px;
+        color: var(--text-muted);
+        margin-bottom: 8px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+    .quick-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 12px;
+    }
+    .chip {
+        background-color: var(--bg-input);
+        border: 1px solid var(--border-color);
+        padding: 4px 10px;
+        border-radius: 16px;
+        font-size: 12px;
+        cursor: pointer;
+        transition: all 0.2s;
+    }
+    .chip:hover { border-color: var(--text-muted); }
+
+    /* 技能面板 (新版) */
+    .skill-panel {
+        margin: 0 16px;
+        background-color: var(--bg-panel);
+        border: 1px solid var(--border-color);
+        border-radius: var(--border-radius);
+        overflow: hidden;
+    }
+    .panel-tabs {
+        display: flex;
+        border-bottom: 1px solid var(--border-color);
+    }
+    .tab {
+        flex: 1;
+        text-align: center;
+        padding: 8px 0;
+        font-size: 13px;
+        color: var(--text-muted);
+        cursor: pointer;
+    }
+    .tab.active { color: white; border-bottom: 2px solid var(--accent-purple); }
+    .skill-item {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 12px 16px;
+        border-bottom: 1px solid var(--border-color);
+    }
+    .skill-item:last-child { border-bottom: none; }
+    .skill-info h4 { margin: 0 0 4px 0; font-size: 14px; color: #eee; }
+    .skill-info p { margin: 0; font-size: 12px; color: var(--text-muted); }
+
+    /* 切换开关 */
+    .toggle {
+        width: 36px; height: 20px;
+        background: var(--bg-input);
+        border-radius: 10px;
+        position: relative;
+        cursor: pointer;
+        border: 1px solid var(--border-color);
+    }
+    .toggle::after {
+        content: ''; position: absolute;
+        top: 2px; left: 2px; width: 14px; height: 14px;
+        background: #aaa; border-radius: 50%;
+        transition: 0.2s;
+    }
+    .toggle.on { background: var(--accent-purple); border-color: var(--accent-purple); }
+    .toggle.on::after { left: 18px; background: white; }
+
+    /* 输入区 */
+    .input-area {
+        padding: 16px;
+        background-color: var(--bg-panel);
+        border-top: 1px solid var(--border-color);
+    }
+    .textarea-wrapper {
+        position: relative;
+        margin-bottom: 12px;
+    }
+    textarea {
+        width: 100%;
+        height: 80px;
+        background-color: var(--bg-input);
+        border: 1px solid var(--border-color);
+        border-radius: var(--border-radius);
+        color: white;
+        padding: 10px;
+        font-family: inherit;
+        resize: none;
+        box-sizing: border-box;
+    }
+    textarea:focus { outline: none; border-color: var(--accent-orange); }
+    .bottom-actions {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+    }
+    .btn-send {
+        background-color: var(--accent-orange);
+        color: white;
+        border: none;
+        padding: 6px 20px;
+        border-radius: 6px;
+        font-weight: bold;
+        cursor: pointer;
+    }
+    .tool-btns {
+        display: flex;
+        gap: 8px;
+    }
+    .btn-tool {
+        background: transparent;
+        border: 1px solid var(--border-color);
+        color: var(--text-muted);
+        padding: 4px 10px;
+        border-radius: 4px;
+        font-size: 12px;
+        cursor: pointer;
+    }
+    .btn-tool.active-agent {
+        border-color: var(--accent-purple);
+        color: #d8b4fe;
+    }
+
+    /* 旧版痛点提示 */
+    .pain-point-box {
+        margin-top: 10px;
+        padding: 10px;
+        border: 1px dashed var(--accent-orange);
+        color: var(--accent-orange);
+        font-size: 12px;
+        border-radius: 6px;
+        background: rgba(245, 158, 11, 0.05);
+    }
+    .tui-popup {
+        background: #000; border: 1px solid #555; font-family: monospace;
+        padding: 10px; font-size: 12px; color: #0f0; margin-bottom: 10px; border-radius: 4px;
+    }
+</style>
+</head>
+<body>
+
+    <!-- 方案一：现有界面痛点 (TUI的生硬搬运) -->
+    <div>
+        <div class="header-title">① 现有界面痛点 (披着GUI的CLI)</div>
+        <div class="mockup-container">
+            <div class="top-bar">
+                <div class="workspace-tag">fl_work</div>
+                <div class="status-indicator ready"><div class="dot green"></div> READY</div>
+            </div>
+            
+            <div class="chat-area">
+                <div class="empty-state">
+                    claude 就绪<br>
+                    <span style="font-size: 12px; color: #555;">—— 用户不知道能做什么 ——</span>
+                </div>
+            </div>
+
+            <div class="input-area">
+                <!-- 模拟点击 Commands 后弹出的黑框 -->
+                <div class="tui-popup">
+                    > /skill [name]<br>
+                    > /memory add [text]<br>
+                    > /clear<br>
+                    <span style="color:#888;">(小白用户：这是啥？怎么传参？)</span>
+                </div>
+
+                <div class="textarea-wrapper">
+                    <textarea placeholder="输入消息开始对话..."></textarea>
+                </div>
+                <div class="bottom-actions">
+                    <button class="btn-send">发送</button>
+                    <div class="tool-btns">
+                        <button class="btn-tool">History</button>
+                        <button class="btn-tool" style="border-color: #f59e0b; color: #f59e0b;">Commands</button>
+                        <button class="btn-tool">Auto</button>
+                    </div>
+                </div>
+                <div class="pain-point-box">
+                    ⚠️ 痛点：Commands 按钮只能唤出纯文本指令列表，无上下文说明，技能参数需手动输入。
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 方案二：重设计方案 (真正的产品化GUI) -->
+    <div>
+        <div class="header-title">② 重设计方案 (场景化与可视化)</div>
+        <div class="mockup-container">
+            <div class="top-bar">
+                <div class="workspace-tag">fl_work</div>
+                <div class="status-indicator agent"><div class="dot purple"></div> Agent 运行中</div>
+            </div>
+            
+            <div class="chat-area">
+                <!-- 场景化引导 -->
+                <div class="ai-message">
+                    <div class="context-hint">📎 检测到当前打开笔记：<b>第三章草稿.md</b></div>
+                    <div style="font-size: 14px; line-height: 1.5;">
+                        我可以帮你续写、提炼要点或关联知识库。想怎么开始？
+                    </div>
+                    <div class="quick-actions">
+                        <div class="chip">✨ 帮我续写</div>
+                        <div class="chip">📝 提炼大纲</div>
+                        <div class="chip">🔍 关联前文卡片</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 可视化技能面板 -->
+            <div class="skill-panel">
+                <div class="panel-tabs">
+                    <div class="tab active">技能库</div>
+                    <div class="tab">工作流</div>
+                    <div class="tab">长期记忆</div>
+                </div>
+                <div class="skill-item">
+                    <div class="skill-info">
+                        <h4>✒️ 深度小说创作</h4>
+                        <p>严格维持人设与上下文风格统一</p>
+                    </div>
+                    <div class="toggle on"></div>
+                </div>
+                <div class="skill-item">
+                    <div class="skill-info">
+                        <h4>🧠 知识库交叉检索</h4>
+                        <p>自动在后台搜索 Obsidian 双链关系</p>
+                    </div>
+                    <div class="toggle"></div>
+                </div>
+            </div>
+
+            <div class="input-area">
+                <div class="textarea-wrapper">
+                    <!-- 斜杠提示 -->
+                    <textarea placeholder="输入 '/' 唤出快捷指令，或直接输入需求...
+> 继续写第三章，保持前文的紧张感..."></textarea>
+                </div>
+                <div class="bottom-actions">
+                    <button class="btn-send">发送</button>
+                    <div class="tool-btns">
+                        <button class="btn-tool">🧩 技能</button>
+                        <button class="btn-tool">🕰️ 历史</button>
+                        <button class="btn-tool active-agent">⚡ Agent</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+</body>
+</html>

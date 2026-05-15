@@ -1,0 +1,75 @@
+{
+  "task": "A06 — UIModeView Multi-Tab",
+  "date": "2026-05-13",
+  "scenarios": [
+    {
+      "id": "TC-A06-E2E-001",
+      "name": "Create multiple tabs",
+      "description": "UI mode supports creating multiple tabs with independent state",
+      "priority": "P0",
+      "steps": [
+        "Open UIModeView",
+        "Click '+' button to create new tab",
+        "Click '+' button again to create second new tab",
+        "Verify 3 tab buttons in tab bar",
+        "Click each tab button and verify switch"
+      ],
+      "expectedResult": "Tab bar shows 3 tab buttons, each clickable and switching content"
+    },
+    {
+      "id": "TC-A06-E2E-002",
+      "name": "Independent message history per tab",
+      "description": "Each tab has independent message history, no cross-contamination",
+      "priority": "P0",
+      "steps": [
+        "Open UIModeView with 2 tabs",
+        "Switch to tab-1 and send 'Hello from tab-1'",
+        "Switch to tab-2 and send 'Hello from tab-2'",
+        "Switch back to tab-1 and verify messages"
+      ],
+      "expectedResult": "Each tab only shows its own messages"
+    },
+    {
+      "id": "TC-A06-E2E-003",
+      "name": "Close tab switches to neighbor",
+      "description": "Closing a tab switches to nearest neighbor tab",
+      "priority": "P0",
+      "steps": [
+        "Create 3 tabs",
+        "Switch to middle tab (tab-2)",
+        "Click close button on tab-2",
+        "Verify tab-2 button removed",
+        "Verify switch to neighbor tab"
+      ],
+      "expectedResult": "Tab-2 removed, auto-switched to tab-1 or tab-3"
+    },
+    {
+      "id": "TC-A06-E2E-004",
+      "name": "Close last tab creates new tab",
+      "description": "Closing the only tab automatically creates a new tab",
+      "priority": "P0",
+      "steps": [
+        "Ensure only 1 tab exists",
+        "Click close button on last tab",
+        "Verify tab bar still has 1 tab button",
+        "Verify new tab shows initial state",
+        "Verify can send message in new tab"
+      ],
+      "expectedResult": "New tab created automatically, functional"
+    },
+    {
+      "id": "TC-A06-E2E-005",
+      "name": "Mode switch preserves tabs",
+      "description": "Switching UI->CLI->UI preserves tabs and message history",
+      "priority": "P0",
+      "steps": [
+        "Open UIModeView with 2 tabs",
+        "Click CLI button to switch to TerminalView",
+        "Click UI button to switch back to UIModeView",
+        "Verify both tab buttons exist",
+        "Verify message history preserved"
+      ],
+      "expectedResult": "All tabs and messages preserved after mode switch"
+    }
+  ]
+}

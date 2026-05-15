@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>UI Mode Prototype — Obsidian AI Terminal</title>
+  <link rel="stylesheet" href="shared.css">
+  <style>
+    body {
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      padding: var(--space-2xl) var(--space-md);
+      background: var(--color-bg);
+    }
+
+    .proto-wrapper {
+      width: 100%;
+      max-width: 520px;
+    }
+
+    .proto-header {
+      margin-bottom: var(--space-xl);
+      padding-bottom: var(--space-lg);
+      border-bottom: var(--border-subtle);
+    }
+
+    .proto-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-xs);
+      padding: 2px var(--space-sm);
+      font-family: var(--font-mono);
+      font-size: 0.625rem;
+      font-weight: var(--weight-medium);
+      color: var(--color-accent);
+      background: var(--color-accent-soft);
+      border: 1px solid rgba(201, 100, 66, 0.2);
+      border-radius: var(--radius-sm);
+      letter-spacing: var(--tracking-widest);
+      text-transform: uppercase;
+      margin-bottom: var(--space-md);
+    }
+
+    .proto-badge .dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--color-accent);
+      box-shadow: 0 0 4px var(--color-accent);
+    }
+
+    .proto-title {
+      font-size: var(--text-2xl);
+      font-weight: var(--weight-bold);
+      color: var(--color-text);
+      letter-spacing: var(--tracking-tight);
+      margin-bottom: var(--space-xs);
+    }
+
+    .proto-desc {
+      font-size: var(--text-sm);
+      color: var(--color-text-secondary);
+      line-height: var(--leading-relaxed);
+    }
+
+    .style-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--space-xs);
+      margin-top: var(--space-md);
+    }
+
+    .style-tag {
+      font-family: var(--font-mono);
+      font-size: 0.625rem;
+      color: var(--color-text-muted);
+      background: var(--color-surface);
+      padding: 2px var(--space-sm);
+      border: var(--border-subtle);
+      border-radius: var(--radius-sm);
+      letter-spacing: var(--tracking-wide);
+    }
+
+    .page-list {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-sm);
+    }
+
+    .section-label {
+      font-family: var(--font-mono);
+      font-size: var(--text-xs);
+      font-weight: var(--weight-medium);
+      color: var(--color-text-muted);
+      letter-spacing: var(--tracking-widest);
+      text-transform: uppercase;
+      margin-top: var(--space-lg);
+      margin-bottom: var(--space-sm);
+      padding-left: var(--space-xs);
+    }
+
+    .proto-footer {
+      margin-top: var(--space-xl);
+      padding-top: var(--space-lg);
+      border-top: var(--border-subtle);
+      font-family: var(--font-mono);
+      font-size: 0.625rem;
+      color: var(--color-text-muted);
+      letter-spacing: var(--tracking-wide);
+      line-height: 1.8;
+    }
+  </style>
+</head>
+<body>
+  <div class="proto-wrapper">
+    <div class="proto-header">
+      <div class="proto-badge">
+        <span class="dot"></span>
+        prototype v1.1
+      </div>
+      <h1 class="proto-title">UI Mode Refactor</h1>
+      <p class="proto-desc">
+        Obsidian AI Terminal 的 UI 模式重构原型。将命令行交互转化为意图驱动的 GUI 工作台，
+        统一对话与 Agent 能力，覆盖对话、终端两种模式，以及能力面板、上下文感知等核心功能。
+      </p>
+      <div class="style-meta">
+        <span class="style-tag">eastern-minimal</span>
+        <span class="style-tag">warm-paper</span>
+        <span class="style-tag">terracotta</span>
+        <span class="style-tag">serif-heading</span>
+        <span class="style-tag">dual-theme</span>
+      </div>
+    </div>
+
+    <div class="section-label">模式视图</div>
+    <div class="page-list">
+      <a href="01-chat-mode.html" class="page-link">
+        <span class="page-link-num">01</span>
+        <div class="page-link-info">
+          <div class="page-link-title">Chat Mode</div>
+          <div class="page-link-desc">对话模式 — 统一聊天界面，内联工具调用、上下文感知、能力面板</div>
+        </div>
+      </a>
+      <a href="03-terminal-mode.html" class="page-link">
+        <span class="page-link-num">03</span>
+        <div class="page-link-info">
+          <div class="page-link-title">Terminal Mode</div>
+          <div class="page-link-desc">终端模式 — 嵌入式终端面板，命令直通</div>
+        </div>
+      </a>
+    </div>
+
+    <div class="section-label">能力面板</div>
+    <div class="page-list">
+      <a href="04-capabilities-panel.html" class="page-link">
+        <span class="page-link-num">04</span>
+        <div class="page-link-info">
+          <div class="page-link-title">技能库</div>
+          <div class="page-link-desc">能力面板 — 技能库 Tab，toggle 开关 + 详情展开</div>
+        </div>
+      </a>
+      <a href="05-workflows-panel.html" class="page-link">
+        <span class="page-link-num">05</span>
+        <div class="page-link-info">
+          <div class="page-link-title">工作流</div>
+          <div class="page-link-desc">能力面板 — 工作流 Tab，卡片网格 + 步骤展开</div>
+        </div>
+      </a>
+      <a href="06-memory-panel.html" class="page-link">
+        <span class="page-link-num">06</span>
+        <div class="page-link-info">
+          <div class="page-link-title">记忆管理</div>
+          <div class="page-link-desc">能力面板 — 记忆管理 Tab，偏好标签 + 搜索过滤</div>
+        </div>
+      </a>
+    </div>
+
+    <div class="section-label">上下文</div>
+    <div class="page-list">
+      <a href="07-context-actions.html" class="page-link">
+        <span class="page-link-num">07</span>
+        <div class="page-link-info">
+          <div class="page-link-title">上下文操作</div>
+          <div class="page-link-desc">上下文感知快捷操作 — 笔记类型检测 + 动态操作按钮</div>
+        </div>
+      </a>
+    </div>
+
+    <div class="proto-footer">
+      Style: Eastern Minimal (warm paper / terracotta accent)<br>
+      Token source: design-system/tokens/*<br>
+      Sidebar width: 360–480px | Dual theme (dark + light) | Obsidian native feel
+    </div>
+  </div>
+<script>
+(function() {
+  var btn = document.createElement('button');
+  btn.className = 'theme-toggle';
+  btn.title = '切换主题';
+  function update() {
+    var light = document.documentElement.classList.contains('light');
+    btn.textContent = light ? '☾' : '☀';
+  }
+  btn.onclick = function() {
+    document.documentElement.classList.toggle('light');
+    update();
+  };
+  update();
+  document.body.appendChild(btn);
+})();
+</script>
+</body>
+</html>

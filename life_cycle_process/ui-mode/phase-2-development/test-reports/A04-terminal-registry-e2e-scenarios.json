@@ -1,0 +1,63 @@
+{
+  "task": "A04 — TerminalView Registry Integration",
+  "date": "2026-05-13",
+  "scenarios": [
+    {
+      "id": "TC-A04-E2E-001",
+      "name": "Tab switch preservation",
+      "description": "Terminal Tab Switch → UI → Back to Terminal, tabs still exist",
+      "priority": "P0",
+      "steps": [
+        "Open TerminalView with 2 tabs (tab-1, tab-2)",
+        "Click 'UI' button to switch to UIModeView",
+        "Wait 2 seconds simulating UI interaction",
+        "Click leaf.setViewState to switch back to TerminalView",
+        "Verify tab-1 and tab-2 tab buttons exist in the tab bar",
+        "Verify tab-1 PTY session is still running (can receive output)",
+        "Verify tab-2 cwd is unchanged"
+      ],
+      "expectedResult": "Tab buttons exist, PTY sessions preserved, cwd unchanged"
+    },
+    {
+      "id": "TC-A04-E2E-002",
+      "name": "Close tab destroys session",
+      "description": "Closing a tab properly disposes the PTY session via registry.dispose",
+      "priority": "P0",
+      "steps": [
+        "Open TerminalView with 1 tab (tab-1)",
+        "Click tab-1 close button (×)",
+        "Verify tab-1 tab button no longer exists in the tab bar",
+        "Switch to UI mode and back to verify session is not reattached",
+        "Verify registry.list('terminal') does not contain tab-1"
+      ],
+      "expectedResult": "Tab closed, session disposed, registry clean"
+    },
+    {
+      "id": "TC-A04-E2E-003",
+      "name": "Leaf close preserves session",
+      "description": "Closing Obsidian leaf then reopening preserves terminal session",
+      "priority": "P0",
+      "steps": [
+        "Open TerminalView with 1 tab (tab-1) running a command",
+        "Close the leaf (trigger onClose)",
+        "Reopen TerminalView (trigger onOpen)",
+        "Verify tab-1 tab button exists in the tab bar",
+        "Verify tab-1 PTY command is still running (session reattached)"
+      ],
+      "expectedResult": "Session preserved across leaf close/reopen cycle"
+    },
+    {
+      "id": "TC-A04-E2E-004",
+      "name": "Last tab close creates new tab",
+      "description": "Closing the last tab auto-creates a new tab",
+      "priority": "P1",
+      "steps": [
+        "Open TerminalView with exactly 1 tab",
+        "Click the close button on the only tab",
+        "Verify a new tab is automatically created",
+        "Verify the new tab's terminal accepts input"
+      ],
+      "expectedResult": "New tab auto-created, terminal functional"
+    }
+  ]
+}

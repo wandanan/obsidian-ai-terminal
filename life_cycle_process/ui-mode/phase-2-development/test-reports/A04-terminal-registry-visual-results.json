@@ -1,0 +1,32 @@
+{
+  "timestamp": "2026-05-13T23:20:03.587976",
+  "task": "A04-terminal-registry",
+  "overall_pass": true,
+  "results": [
+    {
+      "file": "after-switch-back.png",
+      "pass": true,
+      "reason": "",
+      "dimensions": "2561x1529",
+      "size_kb": 108.3,
+      "baseline_match": true
+    },
+    {
+      "file": "tab-bar.png",
+      "pass": true,
+      "reason": "",
+      "dimensions": "2561x1529",
+      "size_kb": 137.9,
+      "baseline_match": true
+    },
+    {
+      "file": "terminal-content.png",
+      "pass": true,
+      "reason": "",
+      "dimensions": "2561x1529",
+      "size_kb": 137.9,
+      "baseline_match": true
+    }
+  ],
+  "baseline_dir": "D:\\standard_workspace\\products_dev\\fl_work\\obsidian-ai-terminal\\test-reports\\screenshots\\A04-terminal-registry\\_baseline"
+}

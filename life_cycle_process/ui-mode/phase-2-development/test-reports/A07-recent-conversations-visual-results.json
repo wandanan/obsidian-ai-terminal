@@ -1,0 +1,24 @@
+{
+  "timestamp": "2026-05-14T00:46:55.115592",
+  "task": "A07-recent-conversations",
+  "overall_pass": true,
+  "results": [
+    {
+      "file": "history-panel.png",
+      "pass": true,
+      "reason": "",
+      "dimensions": "1545x1209",
+      "size_kb": 154.9,
+      "baseline_match": true
+    },
+    {
+      "file": "tab-rename-edit.png",
+      "pass": true,
+      "reason": "",
+      "dimensions": "1545x1209",
+      "size_kb": 120.3,
+      "baseline_match": true
+    }
+  ],
+  "baseline_dir": "D:\\standard_workspace\\products_dev\\fl_work\\obsidian-ai-terminal\\test-reports\\screenshots\\A07-recent-conversations\\_baseline"
+}
