@@ -1,6 +1,6 @@
 node_modules/
 main.js
-pty-bridge.js
+/pty-bridge.js
 styles-out.css
 stage/
 CLAUDE.

@@ -91,6 +91,7 @@ interface UITab {
   inputEl: HTMLTextAreaElement;
   sendBtn: HTMLButtonElement;
   headerStatusEl: HTMLElement;
+  headerCwdEl: HTMLElement;
 
   // Streaming state
   streamingState: StreamingState | null;
@@ -164,7 +165,7 @@ const TAB_BAR_CSS = `
   border-radius: 6px 6px 0 0;
   transition: all 0.12s ease;
   white-space: nowrap;
-  user-select: none;
+  user-select: none !important;
   position: relative;
   background: transparent;
 }
@@ -530,20 +531,14 @@ export class UIModeView extends ItemView {
     this.cwdBtnEl = cwdBtn;
     cwdBtn.title = this.options.cwd || "";
     cwdBtn.addEventListener("click", () => {
-      const tab = this.getActiveTab();
-      if (!tab) return;
       const adapter = this.app.vault.adapter;
       const vaultRoot = adapter instanceof FileSystemAdapter ? adapter.getBasePath() : "";
       const modal = new DirSuggestModal(
         this.app,
-        tab.cwd,
+        this.options.cwd,
         vaultRoot,
         (chosenPath: string) => {
-          if (chosenPath !== tab.cwd) {
-            tab.cwd = chosenPath;
-            cwdBtn.title = chosenPath;
-            this.restartUITab(tab.id, chosenPath);
-          }
+          this.addUITab(chosenPath);
         }
       );
       modal.open();
@@ -573,6 +568,12 @@ export class UIModeView extends ItemView {
     return "New Chat";
   }
 
+  private folderName(cwd: string): string {
+    const p = cwd.replace(/[\\/]+$/, "");
+    const idx = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
+    return idx >= 0 ? p.slice(idx + 1) : p;
+  }
+
   // ─── Tab DOM Building ───
 
   private buildTab(id: string, cwd: string, client: ClaudeSDKProvider): UITab {
@@ -583,6 +584,7 @@ export class UIModeView extends ItemView {
     const header = containerEl.createDiv({ cls: "ui-mode-header" });
     const titleGroup = header.createDiv({ cls: "ui-mode-header-left" });
     titleGroup.createEl("span", { text: this.options.toolName, cls: "ui-mode-title" });
+    const headerCwdEl = titleGroup.createEl("span", { cls: "ui-mode-header-cwd", text: this.folderName(cwd) });
     const headerStatusEl = titleGroup.createEl("span", { cls: "ui-mode-status", text: "connecting" });
 
     // Messages container
@@ -602,7 +604,7 @@ export class UIModeView extends ItemView {
     inputEl.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
-        this.sendMessage();
+        this.handleSendOrAbort();
       } else if (e.key === "Escape") {
         this.abortCurrentTab();
       }
@@ -613,7 +615,7 @@ export class UIModeView extends ItemView {
     actions.style.alignItems = "center";
     actions.style.gap = "6px";
     const sendBtn = actions.createEl("button", { text: "发送", cls: "ui-mode-send-btn" });
-    sendBtn.addEventListener("click", () => this.sendMessage());
+    sendBtn.addEventListener("click", () => this.handleSendOrAbort());
     sendBtn.disabled = true;
     const historyBtn = actions.createEl("button", { text: "History", cls: "ui-mode-tab-add" });
     historyBtn.style.cssText = "margin-left: auto;";
@@ -649,6 +651,7 @@ export class UIModeView extends ItemView {
       inputEl,
       sendBtn,
       headerStatusEl,
+      headerCwdEl,
       streamingState: null,
       turnCount: 0,
       isProcessing: false,
@@ -686,6 +689,9 @@ export class UIModeView extends ItemView {
 
     // Build DOM
     const tab = this.buildTab(id, cwd, entry.client);
+    // Use folder name as default title until first message auto-titles
+    tab.title = this.folderName(cwd);
+    tab.tabBtnEl.querySelector(".ui-mode-tab-label")!.textContent = tab.title;
     this.tabs.push(tab);
     this.switchToUITab(id);
 
@@ -891,8 +897,38 @@ export class UIModeView extends ItemView {
     tab.turnActive = false;
     tab.deniedTools = [];
     showWaitingIndicator(tab.messagesEl);
-    tab.client.sendMessage(text);
     tab.isProcessing = true;
+    this.updateSendBtnState(tab);
+    try {
+      tab.client.sendMessage(text);
+    } catch (err) {
+      tab.isProcessing = false;
+      this.updateSendBtnState(tab);
+      removeWaitingIndicator(tab.messagesEl);
+      const message = err instanceof Error ? err.message : String(err);
+      console.error("[ui-mode] sendMessage error:", message);
+      addSystemMessage(tab.messagesEl, `发送失败: ${message}`);
+    }
+  }
+
+  private handleSendOrAbort(): void {
+    const tab = this.getActiveTab();
+    if (!tab) return;
+    if (tab.isProcessing) {
+      this.abortCurrentTab();
+    } else {
+      this.sendMessage();
+    }
+  }
+
+  private updateSendBtnState(tab: UITab): void {
+    if (tab.isProcessing) {
+      tab.sendBtn.textContent = "停止";
+      tab.sendBtn.addClass("stop");
+    } else {
+      tab.sendBtn.textContent = "发送";
+      tab.sendBtn.removeClass("stop");
+    }
   }
 
   private abortCurrentTab(): void {
@@ -1283,6 +1319,7 @@ export class UIModeView extends ItemView {
       );
     }
     tab.sendBtn.disabled = false;
+    this.updateSendBtnState(tab);
     this.drainMessageQueue(tab);
   }
 
@@ -1294,8 +1331,18 @@ export class UIModeView extends ItemView {
       addUserMessage(tab.messagesEl, next);
       tab.deniedTools = [];
       showWaitingIndicator(tab.messagesEl);
-      tab.client.sendMessage(next);
       tab.isProcessing = true;
+      this.updateSendBtnState(tab);
+      try {
+        tab.client.sendMessage(next);
+      } catch (err) {
+        tab.isProcessing = false;
+        this.updateSendBtnState(tab);
+        removeWaitingIndicator(tab.messagesEl);
+        const message = err instanceof Error ? err.message : String(err);
+        console.error("[ui-mode] drainMessageQueue error:", message);
+        addSystemMessage(tab.messagesEl, `发送失败: ${message}`);
+      }
     }, 200);
   }
 
@@ -1315,6 +1362,7 @@ export class UIModeView extends ItemView {
     tab.headerStatusEl.removeClass("ui-status-connected");
     tab.isProcessing = false;
     tab.sendBtn.disabled = false;
+    this.updateSendBtnState(tab);
   }
 
   private resetTabToIdle(tab: UITab, message: string): void {
@@ -1328,6 +1376,7 @@ export class UIModeView extends ItemView {
     tab.compContentRef.el = null;
     tab.currentToolRowRef.el = null;
     tab.sendBtn.disabled = false;
+    this.updateSendBtnState(tab);
     if (message) addSystemMessage(tab.messagesEl, message);
   }
 

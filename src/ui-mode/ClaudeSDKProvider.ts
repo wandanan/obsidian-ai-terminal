@@ -32,12 +32,25 @@ export class ClaudeSDKProvider {
   private _pluginDir: string;
   private _sessionId: string | null = null;
   private _permissionMode: 'manual' | 'auto';
+  private _pendingUserMessage: string | null = null;
 
   // 权限审批等待队列
   private pendingApproval: {
     resolve: (result: PermissionResult) => void;
     toolInfo: DeniedToolCall;
   } | null = null;
+
+  /** Build UTF-8-aware env vars for the SDK subprocess. */
+  private buildEnv(): Record<string, string> {
+    const env: Record<string, string> = {};
+    for (const [k, v] of Object.entries(process.env)) {
+      if (v !== undefined) env[k] = v;
+    }
+    env.LANG = env.LANG || "en_US.UTF-8";
+    env.LC_ALL = env.LC_ALL || "en_US.UTF-8";
+    env.LC_CTYPE = env.LC_CTYPE || "en_US.UTF-8";
+    return env;
+  }
 
   constructor(cwd: string, pluginDir: string, callbacks: ClaudeStreamCallbacks, permissionMode: 'manual' | 'auto' = 'auto') {
     this._cwd = cwd;
@@ -77,6 +90,7 @@ export class ClaudeSDKProvider {
       cwd: this._cwd,
       includePartialMessages: true,
       persistSession: true,
+      env: this.buildEnv(),
     };
     if (this._permissionMode === 'auto') {
       options.permissionMode = "bypassPermissions" as any;
@@ -115,40 +129,78 @@ export class ClaudeSDKProvider {
   }
 
   /**
-   * 发送用户消息（多轮对话）
-   * 如果 query 未运行，以该消息启动新 query
+   * Send a user message (multi-turn conversation).
+   * If no queryHandle exists, starts a new session.
+   * If queryHandle exists but session ended (isRunning false), resumes the
+   * persisted session and queues the message for delivery.
+   * If queryHandle is active, uses streamInput for true multi-turn.
    */
   sendMessage(content: string): void {
-    if (!this.queryHandle || !this.isRunning) {
+    if (!this.queryHandle) {
+      // No session at all — start fresh
       this.start(content);
       return;
     }
 
-    console.log("[sdk-provider] streamInput message:", content.substring(0, 50));
+    if (this.isRunning) {
+      // Active session — streamInput for multi-turn
+      this.streamUserMessage(content);
+      return;
+    }
 
+    // Session ended (isRunning false, queryHandle exists) but we have a
+    // persisted session_id — resume and queue the message for after init.
+    if (this._sessionId) {
+      console.log("[sdk-provider] session ended, resuming and sending:", content.substring(0, 50));
+      this._pendingUserMessage = content;
+      this.resume(this._sessionId);
+      return;
+    }
+
+    // Fallback: queryHandle exists but no session_id (shouldn't happen)
+    this.start(content);
+  }
+
+  private streamUserMessage(content: string): void {
+    console.log("[sdk-provider] streamInput message:", content.substring(0, 50));
     const userMsg: SDKUserMessage = {
       type: "user",
-      message: {
-        role: "user",
-        content,
-      },
+      message: { role: "user", content },
       parent_tool_use_id: null,
     };
-
     try {
-      this.queryHandle
+      this.queryHandle!
         .streamInput(
           (async function* () {
             yield userMsg;
           })()
         )
         .catch((err) => {
-          console.error("[sdk-provider] streamInput error:", err);
+          const message = err instanceof Error ? err.message : String(err);
+          console.error("[sdk-provider] streamInput async error:", message);
+          this.callbacks?.onError?.(
+            `消息发送失败: ${message}，正在尝试恢复会话...`
+          );
+          // Recover by resuming the persisted session instead of losing context
+          if (this._sessionId) {
+            this._pendingUserMessage = content;
+            this.resume(this._sessionId);
+          }
         });
     } catch (err: any) {
       if (err?.message?.includes("eventTargets")) {
-        console.warn("[sdk-provider] streamInput AbortSignal compat, falling back to start");
-        this.start(content);
+        console.warn(
+          "[sdk-provider] streamInput AbortSignal compat, resuming session instead of start"
+        );
+        // Resume the persisted session to preserve conversation context,
+        // rather than start() which would create a brand-new session.
+        if (this._sessionId) {
+          this._pendingUserMessage = content;
+          this.resume(this._sessionId);
+        } else {
+          // First message — no session to preserve, start is fine
+          this.start(content);
+        }
       } else {
         throw err;
       }
@@ -171,6 +223,7 @@ export class ClaudeSDKProvider {
       resume: sessionId,
       includePartialMessages: true,
       persistSession: true,
+      env: this.buildEnv(),
     };
     if (this._permissionMode === 'auto') {
       options.permissionMode = "bypassPermissions" as any;
@@ -399,6 +452,13 @@ export class ClaudeSDKProvider {
             model: msg.model,
           };
           this.callbacks.onInit?.(initEvent);
+
+          // If we just resumed a session with a pending user message, send it now
+          if (this._pendingUserMessage) {
+            const content = this._pendingUserMessage;
+            this._pendingUserMessage = null;
+            this.streamUserMessage(content);
+          }
         }
         break;
       }

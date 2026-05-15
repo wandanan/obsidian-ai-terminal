@@ -71,11 +71,21 @@ export class SessionRegistry {
     this.evictIfNeeded("terminal");
 
     const isWin = process.platform === "win32";
+    const env: Record<string, string | undefined> = {
+      LANG: "en_US.UTF-8",
+      LC_ALL: "en_US.UTF-8",
+      LC_CTYPE: "en_US.UTF-8",
+      ...process.env as Record<string, string | undefined>,
+    };
+    const shellArgs = isWin
+      ? ["-NoExit", "-Command",
+         "chcp 65001 > $null; $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new()"]
+      : ["--login"];
     const spawnConfig: TerminalSpawnConfig = {
       shellPath: isWin ? "powershell.exe" : "/bin/bash",
-      shellArgs: isWin ? [] : ["--login"],
+      shellArgs,
       cwd,
-      env: { ...process.env } as Record<string, string | undefined>,
+      env,
     };
 
     const session = new TerminalSession(pluginDir, spawnConfig, cols, rows);
