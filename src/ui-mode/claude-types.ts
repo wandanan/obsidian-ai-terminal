@@ -8,6 +8,8 @@ export interface SystemInitEvent {
   session_id: string;
   tools: string[];
   model: string;
+  slash_commands: string[];
+  skills: string[];
   [key: string]: unknown;
 }
 

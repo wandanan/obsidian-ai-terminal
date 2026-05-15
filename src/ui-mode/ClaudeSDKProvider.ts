@@ -362,6 +362,8 @@ export class ClaudeSDKProvider {
             session_id: msg.session_id,
             tools: msg.tools,
             model: msg.model,
+            slash_commands: (msg as any).slash_commands ?? [],
+            skills: (msg as any).skills ?? [],
           };
           this.callbacks.onInit?.(initEvent);
         }

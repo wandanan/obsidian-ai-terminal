@@ -101,6 +101,7 @@ interface UITab {
   messageQueue: string[];
   isComposing: boolean;
   deniedTools: DeniedToolCall[];
+  slashCommands: string[];
 
   // Component references
   currentTurnEl: HTMLElement | null;
@@ -411,6 +412,102 @@ const TAB_BAR_CSS = `
   color: var(--text-faint);
   font-size: 12px;
 }
+.ai-terminal-ui-mode .ui-mode-commands-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 999;
+  background: transparent;
+}
+.ai-terminal-ui-mode .ui-mode-commands-panel {
+  position: absolute;
+  bottom: 48px;
+  left: 4px;
+  width: 320px;
+  max-height: 360px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.15);
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.ai-terminal-ui-mode .ui-mode-commands-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.ai-terminal-ui-mode .ui-mode-commands-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-normal);
+}
+.ai-terminal-ui-mode .ui-mode-commands-close {
+  padding: 2px 6px;
+  font-size: 16px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  border-radius: 4px;
+}
+.ai-terminal-ui-mode .ui-mode-commands-close:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+.ai-terminal-ui-mode .ui-mode-commands-search {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.ai-terminal-ui-mode .ui-mode-commands-search input {
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  color: var(--text-normal);
+  font-size: 12px;
+  outline: none;
+  box-sizing: border-box;
+}
+.ai-terminal-ui-mode .ui-mode-commands-search input:focus {
+  border-color: var(--interactive-accent);
+}
+.ai-terminal-ui-mode .ui-mode-commands-list {
+  flex: 1;
+  overflow-y: auto;
+  max-height: 280px;
+}
+.ai-terminal-ui-mode .ui-mode-commands-item {
+  display: flex;
+  align-items: center;
+  padding: 8px 14px;
+  cursor: pointer;
+  border-bottom: 1px solid var(--background-modifier-border);
+  transition: background 0.1s ease;
+  gap: 10px;
+}
+.ai-terminal-ui-mode .ui-mode-commands-item:hover {
+  background: var(--background-modifier-hover);
+}
+.ai-terminal-ui-mode .ui-mode-commands-item-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-normal);
+  font-family: var(--font-monospace);
+}
+.ai-terminal-ui-mode .ui-mode-commands-empty {
+  padding: 24px;
+  text-align: center;
+  color: var(--text-faint);
+  font-size: 12px;
+}
 `;
 
 // ── UIModeView ──
@@ -425,6 +522,10 @@ export class UIModeView extends ItemView {
   // History panel
   private historyPanelEl: HTMLDivElement | null = null;
   private historyPanelOverlay: HTMLElement | null = null;
+
+  // Commands panel
+  private commandsPanelEl: HTMLDivElement | null = null;
+  private commandsPanelOverlay: HTMLElement | null = null;
 
   // Settings-backed data
   // DOM
@@ -513,8 +614,9 @@ export class UIModeView extends ItemView {
     this.tabs = [];
     this.activeTabId = null;
 
-    // Close history panel if open
+    // Close panels if open
     this.closeHistoryPanel();
+    this.closeCommandsPanel();
   }
 
   // ─── Tab Bar Rendering ───
@@ -632,6 +734,8 @@ export class UIModeView extends ItemView {
     const historyBtn = actions.createEl("button", { text: "History", cls: "ui-mode-tab-add" });
     historyBtn.style.cssText = "margin-left: auto;";
     historyBtn.addEventListener("click", () => { this.toggleHistoryPanel().catch(console.error); });
+    const commandsBtn = actions.createEl("button", { text: "Commands", cls: "ui-mode-tab-add" });
+    commandsBtn.addEventListener("click", () => { this.toggleCommandsPanel(); });
     const permBtn = actions.createEl("button", {
       text: this.options.permissionMode === "auto" ? "Auto" : "Manual",
       cls: "ui-mode-tab-cwd",
@@ -669,6 +773,7 @@ export class UIModeView extends ItemView {
       isProcessing: false,
       turnActive: false,
       deniedTools: [],
+      slashCommands: [],
       messageQueue: [],
       isComposing: false,
       currentTurnEl: null,
@@ -1027,6 +1132,7 @@ export class UIModeView extends ItemView {
     tab.headerStatusEl.textContent = "connected";
     tab.headerStatusEl.addClass("ui-status-connected");
     tab.sendBtn.disabled = false;
+    tab.slashCommands = event.slash_commands ?? [];
     if (tab.turnCount === 0) {
       addSystemMessage(
         tab.messagesEl,
@@ -1593,5 +1699,95 @@ export class UIModeView extends ItemView {
     this.closeHistoryPanel();
     const cwd = session.cwd || this.options.cwd;
     this.addUITab(cwd, session.sessionId);
+  }
+
+  // ─── Commands Panel — slash command discoverability ───
+
+  private toggleCommandsPanel(): void {
+    if (this.commandsPanelEl) {
+      this.closeCommandsPanel();
+    } else {
+      this.renderCommandsPanel();
+    }
+  }
+
+  private renderCommandsPanel(): void {
+    this.closeCommandsPanel();
+
+    const activeTab = this.activeTabId ? this.getTab(this.activeTabId) : null;
+    const commands = activeTab?.slashCommands ?? [];
+
+    // Overlay for outside-click detection
+    const overlay = this.contentEl.createDiv({ cls: "ui-mode-commands-overlay" });
+    overlay.addEventListener("click", () => this.closeCommandsPanel());
+    this.commandsPanelOverlay = overlay;
+
+    // Panel
+    const panel = this.contentEl.createDiv({ cls: "ui-mode-commands-panel" });
+    this.commandsPanelEl = panel;
+
+    // Header
+    const header = panel.createDiv({ cls: "ui-mode-commands-header" });
+    header.createSpan({ cls: "ui-mode-commands-title", text: "可用命令" });
+    const closeBtn = header.createEl("button", { cls: "ui-mode-commands-close", text: "×" });
+    closeBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.closeCommandsPanel();
+    });
+
+    if (commands.length === 0) {
+      const hint = !activeTab
+        ? "请先打开一个会话"
+        : "当前会话无可用命令（等待 AI 初始化...）";
+      panel.createDiv({ cls: "ui-mode-commands-empty", text: hint });
+      return;
+    }
+
+    // Search
+    const searchContainer = panel.createDiv({ cls: "ui-mode-commands-search" });
+    const searchInput = searchContainer.createEl("input", { type: "text", placeholder: "搜索命令..." });
+
+    // List
+    const listEl = panel.createDiv({ cls: "ui-mode-commands-list" });
+
+    const renderFiltered = (filter: string) => {
+      listEl.empty();
+      const filtered = filter
+        ? commands.filter((c) => c.toLowerCase().includes(filter.toLowerCase()))
+        : commands;
+
+      if (filtered.length === 0) {
+        listEl.createDiv({ cls: "ui-mode-commands-empty", text: "无匹配命令" });
+        return;
+      }
+      for (const cmd of filtered) {
+        const item = listEl.createDiv({ cls: "ui-mode-commands-item" });
+        item.createSpan({ cls: "ui-mode-commands-item-name", text: cmd });
+        item.addEventListener("click", () => {
+          const tab = this.activeTabId ? this.getTab(this.activeTabId) : null;
+          if (tab) {
+            tab.inputEl.value = cmd + " ";
+            tab.inputEl.focus();
+            tab.inputEl.dispatchEvent(new Event("input"));
+          }
+          this.closeCommandsPanel();
+        });
+      }
+    };
+
+    renderFiltered("");
+    searchInput.addEventListener("input", () => renderFiltered(searchInput.value));
+    searchInput.focus();
+  }
+
+  private closeCommandsPanel(): void {
+    if (this.commandsPanelOverlay) {
+      this.commandsPanelOverlay.remove();
+      this.commandsPanelOverlay = null;
+    }
+    if (this.commandsPanelEl) {
+      this.commandsPanelEl.remove();
+      this.commandsPanelEl = null;
+    }
   }
 }
