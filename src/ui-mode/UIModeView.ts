@@ -99,6 +99,7 @@ interface UITab {
   isProcessing: boolean;
   turnActive: boolean;
   messageQueue: string[];
+  isComposing: boolean;
   deniedTools: DeniedToolCall[];
 
   // Component references
@@ -601,7 +602,18 @@ export class UIModeView extends ItemView {
       inputEl.style.height = "auto";
       inputEl.style.height = Math.min(200, inputEl.scrollHeight) + "px";
     });
+    inputEl.addEventListener("compositionstart", () => {
+      const tab = this.getTab(id);
+      if (tab) tab.isComposing = true;
+    });
+    inputEl.addEventListener("compositionend", () => {
+      const tab = this.getTab(id);
+      if (tab) tab.isComposing = false;
+    });
     inputEl.addEventListener("keydown", (e) => {
+      const composing = e.isComposing || (e as KeyboardEvent & { keyCode?: number }).keyCode === 229;
+      const tab = this.getTab(id);
+      if (composing || tab?.isComposing) return;
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
         this.handleSendOrAbort();
@@ -658,6 +670,7 @@ export class UIModeView extends ItemView {
       turnActive: false,
       deniedTools: [],
       messageQueue: [],
+      isComposing: false,
       currentTurnEl: null,
       compThinkingRef: { el: null },
       compToolsRef: { el: null },
@@ -891,10 +904,6 @@ export class UIModeView extends ItemView {
     // Auto-title from first message
     this.autoTitleFromFirstMessage(tab, text);
 
-    addUserMessage(tab.messagesEl, text);
-    tab.inputEl.value = "";
-    tab.inputEl.style.height = "auto";
-
     if (tab.isProcessing) {
       // Queue the message for after current response finishes
       if (tab.messageQueue.length >= 3) {
@@ -902,10 +911,16 @@ export class UIModeView extends ItemView {
         return;
       }
       tab.messageQueue.push(text);
+      addUserMessage(tab.messagesEl, text);
+      tab.inputEl.value = "";
+      tab.inputEl.style.height = "auto";
       addSystemMessage(tab.messagesEl, `消息已排队 (${tab.messageQueue.length}/3)`);
       return;
     }
 
+    addUserMessage(tab.messagesEl, text);
+    tab.inputEl.value = "";
+    tab.inputEl.style.height = "auto";
     tab.turnActive = false;
     tab.deniedTools = [];
     showWaitingIndicator(tab.messagesEl);
@@ -927,7 +942,11 @@ export class UIModeView extends ItemView {
     const tab = this.getActiveTab();
     if (!tab) return;
     if (tab.isProcessing) {
-      this.abortCurrentTab();
+      if (tab.inputEl.value.trim()) {
+        this.sendMessage();
+      } else {
+        this.abortCurrentTab();
+      }
     } else {
       this.sendMessage();
     }
@@ -1004,6 +1023,7 @@ export class UIModeView extends ItemView {
     const tab = this.getTab(tabId);
     if (!tab) return;
 
+    this.registry.updateUISessionId(tabId, event.session_id);
     tab.headerStatusEl.textContent = "connected";
     tab.headerStatusEl.addClass("ui-status-connected");
     tab.sendBtn.disabled = false;
@@ -1307,6 +1327,9 @@ export class UIModeView extends ItemView {
     const tab = this.getTab(tabId);
     if (!tab) return;
 
+    if (event.session_id) {
+      this.registry.updateUISessionId(tabId, event.session_id);
+    }
     this.clearStatusTracking(tab);
     removeWaitingIndicator(tab.messagesEl);
     tab.turnCount++;
@@ -1340,7 +1363,6 @@ export class UIModeView extends ItemView {
     const next = tab.messageQueue.shift()!;
     // Small delay so the user sees the queue drain
     setTimeout(() => {
-      addUserMessage(tab.messagesEl, next);
       tab.deniedTools = [];
       showWaitingIndicator(tab.messagesEl);
       tab.isProcessing = true;

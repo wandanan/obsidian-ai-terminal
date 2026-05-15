@@ -241,6 +241,16 @@ export class SessionRegistry {
 
   // ── Persistence ──
 
+  /** Keep persisted UI metadata in sync with the SDK session id. */
+  updateUISessionId(id: string, sessionId: string): void {
+    const entry = this.uiSessions.get(id);
+    if (!entry) return;
+
+    entry.sessionId = sessionId;
+    entry.lastActivityAt = Date.now();
+    this.lastActiveUIId = id;
+  }
+
   /** Export serializable metadata list (for writing to data.json). */
   exportMetaList(): SessionMeta[] {
     return this.list();
