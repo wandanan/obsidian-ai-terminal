@@ -699,7 +699,7 @@ export class UIModeView extends ItemView {
     try {
       if (resumeSessionId) {
         addSystemMessage(tab.messagesEl, "正在恢复会话...");
-        entry.client.resume(resumeSessionId);
+        entry.client.resumeSession(resumeSessionId);
       } else {
         // Don't auto-start — wait for user's first message
         tab.sendBtn.disabled = false;

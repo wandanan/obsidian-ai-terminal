@@ -41,7 +41,14 @@
    - 重构 `resume(sessionId, initialMessage?)` 直接接受消息作为 prompt
    - 移除 `_pendingUserMessage` 两阶段发送机制
    - `sendMessage()` 和 `streamUserMessage` catch 直接传消息给 `resume()`
+6. **多轮对话根因 — 单轮 prompt 模式**: `query({ prompt: string })` 在 response 结束后 query 终止，所有 resume/restart 都有竞态。
+   - **彻底重写为 SDK 原生 AsyncIterable 多轮模式**：`query({ prompt: AsyncGenerator<SDKUserMessage> })` 作为永不结束的消息流
+   - `start(initialPrompt?, resumeSessionId?)` 创建 AsyncGenerator，yield 首条消息后持续从 `_messageQueue` 消费
+   - `sendMessage(content)` 推入队列 → resolver 唤醒 generator → SDK 处理消息
+   - `kill()` 设 `_aborted` 标志 + resolve 打断等待循环
+   - 移除 `resume()`、`streamUserMessage()` 方法，新增 `resumeSession(sessionId)` 用于仅显示历史
+   - UIModeView: `entry.client.resume()` → `entry.client.resumeSession()`
 
 ## 编译
 
-- `npm run build`: PASS (119ms, main.js 1.1mb)
+- `npm run build`: PASS (93ms, main.js 1.1mb)

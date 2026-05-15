@@ -1,6 +1,10 @@
 // ClaudeSDKProvider.ts — Agent SDK 封装层
 // 将 @anthropic-ai/claude-agent-sdk 的 query() API 映射到与 ClaudeStreamClient
 // 兼容的回调接口，减少 UIModeView 的改动。
+//
+// 多轮对话采用 SDK 原生 AsyncIterable 模式：
+// query({ prompt: AsyncIterable<SDKUserMessage> }) — 一个永不结束的消息流，
+// 消除 start→end→resume→start 循环中的竞态条件。
 
 import {
   query,
@@ -32,6 +36,12 @@ export class ClaudeSDKProvider {
   private _pluginDir: string;
   private _sessionId: string | null = null;
   private _permissionMode: 'manual' | 'auto';
+
+  // AsyncIterable 消息队列 — SDK 原生多轮模式
+  private _messageQueue: SDKUserMessage[] = [];
+  private _messageResolver: (() => void) | null = null;
+  private _aborted = false;
+
   // 权限审批等待队列
   private pendingApproval: {
     resolve: (result: PermissionResult) => void;
@@ -69,15 +79,24 @@ export class ClaudeSDKProvider {
     return this.isRunning;
   }
 
+  // ─── Public API ───
+
   /**
-   * 启动新的 Claude Code 会话（fire-and-forget）
+   * 启动会话。用 AsyncIterable 作为 prompt，query 持续运行等待消息，
+   * 不因单次 response 结束而终止。SDK 原生多轮模式。
+   *
+   * @param initialPrompt  首条消息（可选；不传则等待 sendMessage() 推送）
+   * @param resumeSessionId 要恢复的 session ID（可选）
    */
-  start(initialPrompt?: string): void {
+  start(initialPrompt?: string, resumeSessionId?: string): void {
     if (this.queryHandle) {
       this.kill();
     }
+    this._aborted = false;
+    this._messageQueue = [];
 
-    console.log("[sdk-provider] starting query, cwd:", this._cwd);
+    console.log("[sdk-provider] starting query, cwd:", this._cwd,
+      resumeSessionId ? `resume: ${resumeSessionId}` : "fresh");
 
     const executablePath = this.findNativeBinary();
     if (executablePath) {
@@ -90,6 +109,9 @@ export class ClaudeSDKProvider {
       persistSession: true,
       env: this.buildEnv(),
     };
+    if (resumeSessionId) {
+      options.resume = resumeSessionId;
+    }
     if (this._permissionMode === 'auto') {
       options.permissionMode = "bypassPermissions" as any;
     } else {
@@ -99,16 +121,35 @@ export class ClaudeSDKProvider {
       options.pathToClaudeCodeExecutable = executablePath;
     }
 
+    const self = this;
+    // AsyncGenerator as prompt: stays alive across turns, messages flow
+    // through _messageQueue. Eliminates start→end→resume race conditions.
+    async function* messageStream(): AsyncGenerator<SDKUserMessage> {
+      if (initialPrompt) {
+        yield {
+          type: "user",
+          message: { role: "user", content: initialPrompt },
+          parent_tool_use_id: null,
+        } as SDKUserMessage;
+      }
+      while (!self._aborted) {
+        while (self._messageQueue.length > 0) {
+          yield self._messageQueue.shift()!;
+        }
+        if (self._aborted) break;
+        await new Promise<void>((resolve) => {
+          self._messageResolver = resolve;
+        });
+      }
+    }
+
     try {
-      this.queryHandle = query({
-        prompt: initialPrompt || "",
-        options,
-      });
+      this.queryHandle = query({ prompt: messageStream(), options });
     } catch (err: any) {
       if (err?.message?.includes("eventTargets")) {
         console.warn("[sdk-provider] AbortSignal compat: retrying without abort controller");
         options.abortController = undefined as any;
-        this.queryHandle = query({ prompt: initialPrompt || "", options });
+        this.queryHandle = query({ prompt: messageStream(), options });
       } else {
         throw err;
       }
@@ -116,7 +157,6 @@ export class ClaudeSDKProvider {
 
     this.isRunning = true;
 
-    // Fire-and-forget consumption loop
     this.runLoop().catch((err) => {
       const message = err instanceof Error ? err.message : String(err);
       console.error("[sdk-provider] loop error:", message);
@@ -127,139 +167,45 @@ export class ClaudeSDKProvider {
   }
 
   /**
-   * Send a user message (multi-turn conversation).
-   * If no queryHandle exists, starts a new session.
-   * If queryHandle exists but session ended (isRunning false), resumes the
-   * persisted session and queues the message for delivery.
-   * If queryHandle is active, uses streamInput for true multi-turn.
+   * 发送用户消息。对于活跃的 query，推入 AsyncIterable 队列；
+   * 对于尚未启动的，调用 start() 创建会话。
    */
   sendMessage(content: string): void {
-    if (!this.queryHandle) {
-      // No session at all — start fresh
+    if (!this.queryHandle || !this.isRunning) {
+      // 尚未启动或已终止 → 新建会话
       this.start(content);
       return;
     }
 
-    if (this.isRunning) {
-      // Active session — streamInput for multi-turn
-      this.streamUserMessage(content);
-      return;
-    }
-
-    // Session ended (isRunning false, queryHandle exists) but we have a
-    // persisted session_id — resume with the message directly as prompt.
-    if (this._sessionId) {
-      console.log("[sdk-provider] session ended, resuming with message:", content.substring(0, 50));
-      this.resume(this._sessionId, content);
-      return;
-    }
-
-    // Fallback: queryHandle exists but no session_id (shouldn't happen)
-    this.start(content);
-  }
-
-  private streamUserMessage(content: string): void {
-    console.log("[sdk-provider] streamInput message:", content.substring(0, 50));
+    // 活跃会话 → 推入消息队列，由 createMessageStream 的 generator 消费
+    console.log("[sdk-provider] queueing message:", content.substring(0, 50));
     const userMsg: SDKUserMessage = {
       type: "user",
       message: { role: "user", content },
       parent_tool_use_id: null,
     };
-    try {
-      this.queryHandle!
-        .streamInput(
-          (async function* () {
-            yield userMsg;
-          })()
-        )
-        .catch((err) => {
-          const errorMsg = err instanceof Error ? err.message : String(err);
-          console.error("[sdk-provider] streamInput async error:", errorMsg);
-          this.callbacks?.onError?.(
-            `消息发送失败: ${errorMsg}，正在尝试恢复会话...`
-          );
-          // Recover by resuming with the message directly as prompt
-          if (this._sessionId) {
-            this.resume(this._sessionId, content);
-          }
-        });
-    } catch (err: any) {
-      if (err?.message?.includes("eventTargets")) {
-        console.warn(
-          "[sdk-provider] streamInput AbortSignal compat, resuming session instead of start"
-        );
-        // Resume the persisted session to preserve conversation context,
-        // rather than start() which would create a brand-new session.
-        if (this._sessionId) {
-          this.resume(this._sessionId, content);
-        } else {
-          // First message — no session to preserve, start is fine
-          this.start(content);
-        }
-      } else {
-        throw err;
-      }
+    this._messageQueue.push(userMsg);
+    if (this._messageResolver) {
+      this._messageResolver();
+      this._messageResolver = null;
     }
   }
 
   /**
-   * 续接已有会话，直接以 initialMessage 作为 prompt。
-   * 消除先 resume(空 prompt) 再 streamInput 的竞态条件。
+   * 恢复历史会话（仅显示历史，不发消息）。
+   * 调用 start() 但不传 initialPrompt，仅传 resumeSessionId。
    */
-  resume(sessionId: string, initialMessage?: string): void {
-    if (this.queryHandle) {
-      this.kill();
-    }
-
-    console.log("[sdk-provider] resuming session:", sessionId);
-
-    const executablePath = this.findNativeBinary();
-    const options: Options & { pathToClaudeCodeExecutable?: string } = {
-      cwd: this._cwd,
-      resume: sessionId,
-      includePartialMessages: true,
-      persistSession: true,
-      env: this.buildEnv(),
-    };
-    if (this._permissionMode === 'auto') {
-      options.permissionMode = "bypassPermissions" as any;
-    } else {
-      options.canUseTool = this.handleCanUseTool.bind(this);
-    }
-    if (executablePath) {
-      options.pathToClaudeCodeExecutable = executablePath;
-    }
-
-    try {
-      this.queryHandle = query({
-        prompt: initialMessage || "",
-        options,
-      });
-    } catch (err: any) {
-      if (err?.message?.includes("eventTargets")) {
-        console.warn("[sdk-provider] resume AbortSignal compat, retrying");
-        (options as any).abortController = undefined;
-        this.queryHandle = query({ prompt: initialMessage || "", options });
-      } else {
-        throw err;
-      }
-    }
-
-    this.isRunning = true;
-
-    this.runLoop().catch((err) => {
-      const message = err instanceof Error ? err.message : String(err);
-      console.error("[sdk-provider] resume loop error:", message);
-      this.callbacks?.onError?.(message);
-      this.isRunning = false;
-      this.callbacks?.onExit?.(1);
-    });
+  resumeSession(sessionId: string): void {
+    this.start(undefined, sessionId);
   }
 
-  /**
-   * 终止 query
-   */
+  /** 终止 query 并打断 AsyncIterable 等待循环。 */
   kill(): void {
+    this._aborted = true;
+    if (this._messageResolver) {
+      this._messageResolver();
+      this._messageResolver = null;
+    }
     if (this.queryHandle) {
       this.queryHandle.close();
       this.queryHandle = null;
@@ -282,8 +228,6 @@ export class ClaudeSDKProvider {
    * View 关闭时调用，保留 SDK session 在后台运行.
    */
   detach(): void {
-    // 保存 callbacks 引用（不再需要，但有 cleanup 时可用）
-    // 清空 pendingApproval 以防止悬空 Promise
     if (this.pendingApproval) {
       this.pendingApproval.resolve({
         behavior: "deny",
@@ -291,50 +235,30 @@ export class ClaudeSDKProvider {
       });
       this.pendingApproval = null;
     }
-    // 清空 this.callbacks — 停止消息派发到旧 DOM
     this.callbacks = null;
-    // 不清除 queryHandle — runLoop 继续运转
-    // isRunning 保持 true
   }
 
-  /**
-   * 重新绑定回调 (View 重新打开时调用)
-   */
+  /** 重新绑定回调 (View 重新打开时调用) */
   reattach(callbacks: ClaudeStreamCallbacks): void {
     this.callbacks = callbacks;
   }
 
-  // ─── Permission Resolution (called by UIModeView) ───
+  // ─── Permission Resolution ───
 
-  /**
-   * 解决当前挂起的权限审批
-   * @param allow true = 允许, false = 拒绝
-   * @param updatedInput 可选的修改后输入参数
-   */
   resolvePermission(allow: boolean, updatedInput?: Record<string, unknown>): void {
     if (!this.pendingApproval) {
       console.warn("[sdk-provider] resolvePermission called but no pending approval");
       return;
     }
-
     console.log("[sdk-provider] resolving permission:", allow ? "allow" : "deny");
-
     if (allow) {
-      this.pendingApproval.resolve({
-        behavior: "allow",
-        updatedInput,
-      });
+      this.pendingApproval.resolve({ behavior: "allow", updatedInput });
     } else {
-      this.pendingApproval.resolve({
-        behavior: "deny",
-        message: "用户拒绝了此操作",
-      });
+      this.pendingApproval.resolve({ behavior: "deny", message: "用户拒绝了此操作" });
     }
-
     this.pendingApproval = null;
   }
 
-  /** 是否有挂起的权限审批 */
   hasPendingApproval(): boolean {
     return this.pendingApproval !== null;
   }
@@ -350,12 +274,8 @@ export class ClaudeSDKProvider {
     const fs = require("fs");
     const candidates: string[] = [];
 
-    // 1) Obsidian 插件目录（stage-plugin.mjs 部署的目标）
     candidates.push(path.join(this._pluginDir, "node_modules", pkgName, binaryName));
 
-    // 2) 从 pluginDir 向上回溯搜索 node_modules
-    //    pluginDir 通常是 <vault>/.obsidian/plugins/<id>
-    //    ../../ 指向 vault 根目录；../../../ 指向 vault 的父目录（常用于项目结构）
     try {
       const vaultPath = path.resolve(this._pluginDir, "..", "..");
       candidates.push(path.join(vaultPath, "node_modules", pkgName, binaryName));
@@ -364,7 +284,6 @@ export class ClaudeSDKProvider {
       // ignore path resolution errors
     }
 
-    // 3) require.resolve（在标准 Node/Electron 环境中可用时最准确）
     if (typeof require.resolve === "function") {
       try {
         const pkgJsonPath = require.resolve(`${pkgName}/package.json`);
@@ -374,14 +293,12 @@ export class ClaudeSDKProvider {
       }
     }
 
-    // 4) module.paths（Node 模块搜索路径，包含全局安装或外部 node_modules）
     if (typeof module !== "undefined" && Array.isArray(module.paths)) {
       for (const modPath of module.paths) {
         candidates.push(path.join(modPath, pkgName, binaryName));
       }
     }
 
-    // 去重并检查存在性
     const seen = new Set<string>();
     for (const p of candidates) {
       const normalized = path.normalize(p);
@@ -414,7 +331,6 @@ export class ClaudeSDKProvider {
     input: Record<string, unknown>,
     options: Parameters<CanUseTool>[2]
   ): Promise<PermissionResult> {
-    // detach 状态下自动拒绝工具调用
     if (!this.callbacks) {
       return { behavior: "deny", message: "Session detached" };
     }
@@ -427,20 +343,14 @@ export class ClaudeSDKProvider {
       errorMessage: options.title || `${toolName} 需要确认`,
     };
 
-    // 通知 UI 显示审批卡片
     this.callbacks.onPermissionDenied?.([toolInfo]);
 
-    // 等待用户决策（通过 resolvePermission 方法）
     return new Promise<PermissionResult>((resolve) => {
-      this.pendingApproval = {
-        resolve,
-        toolInfo,
-      };
+      this.pendingApproval = { resolve, toolInfo };
     });
   }
 
   private dispatchMessage(msg: SDKMessage): void {
-    // detach 状态：静默丢弃消息，runLoop 继续运行
     if (!this.callbacks) return;
     switch (msg.type) {
       case "system": {
@@ -506,7 +416,6 @@ export class ClaudeSDKProvider {
       }
 
       default:
-        // 其他消息类型暂时忽略
         break;
     }
   }
