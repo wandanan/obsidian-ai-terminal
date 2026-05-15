@@ -21,3 +21,9 @@
 Windows 上 PowerShell 默认输出编码为 OEM 代码页（非 UTF-8），中文字符在 PTY 管道中会被损坏。SDK 子进程也依赖环境变量。
 
 **规则**: 所有子进程 spawn（SDK、PTY bridge）必须显式注入 `LANG/LC_ALL/LC_CTYPE=UTF-8`，Windows PowerShell 额外执行 `chcp 65001` + `$OutputEncoding` 设置。
+
+### 4. detach/reattach 不能保留已结束 session 的 queryHandle
+
+SessionRegistry 是单例，View 关闭时 `detach()` 保留 queryHandle 和 _sessionId。View 重新打开时 `reattachUITab()` 未经检查直接重用旧 client，导致第一条消息走 `resume(oldSessionId)` 恢复全部旧历史，用户看到从未发过的"幻读消息"。
+
+**规则**: reattach 时检查 `client.running`，已结束的 session 必须 `reset()`（清除 queryHandle + _sessionId），让下一条消息走 `start()` 创建全新会话。仅活跃 session（CLI↔UI 切换场景）保留上下文。

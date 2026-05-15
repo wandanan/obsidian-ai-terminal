@@ -271,6 +271,13 @@ export class ClaudeSDKProvider {
     this.isRunning = false;
   }
 
+  /** Reset all state so next sendMessage() starts a fresh session. */
+  reset(): void {
+    this.kill();
+    this._sessionId = null;
+    this._pendingUserMessage = null;
+  }
+
   dispose(): void {
     this.kill();
   }

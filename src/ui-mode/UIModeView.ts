@@ -722,6 +722,13 @@ export class UIModeView extends ItemView {
     const id = entry.id;
     const cwd = entry.cwd;
 
+    // If the session has ended (idle reattach, not mid-conversation switch),
+    // reset the client so the first message starts a fresh session instead of
+    // resuming old conversation history as phantom user messages.
+    if (!entry.client.running) {
+      entry.client.reset();
+    }
+
     // Create fresh callbacks and reattach
     const callbacks = this.createTabCallbacks(id);
     entry.client.reattach(callbacks);
@@ -729,21 +736,26 @@ export class UIModeView extends ItemView {
     // Build DOM
     const tab = this.buildTab(id, cwd, entry.client);
 
-    // Restore saved content (messages + input)
+    // Only restore saved content for still-running sessions.
+    // For reset sessions, start clean so old phantom messages don't appear.
     const saved = savedTabsContent.get(id);
-    if (saved) {
+    if (saved && entry.client.running) {
       tab.messagesEl.innerHTML = saved.messagesHtml;
       tab.inputEl.value = saved.inputValue;
-      // Re-scroll
       scrollToBottom(tab.messagesEl);
+    } else if (saved && !entry.client.running) {
+      // Old session was reset — clear saved content to prevent phantom messages
+      savedTabsContent.delete(id);
     } else {
       addSystemMessage(tab.messagesEl, "会话已恢复");
     }
 
     // Already connected session — enable send button and update status
     tab.sendBtn.disabled = false;
-    tab.headerStatusEl.textContent = "connected";
-    tab.headerStatusEl.addClass("ui-status-connected");
+    tab.headerStatusEl.textContent = entry.client.running ? "connected" : "ready";
+    if (entry.client.running) {
+      tab.headerStatusEl.addClass("ui-status-connected");
+    }
 
     this.tabs.push(tab);
     this.switchToUITab(id);
