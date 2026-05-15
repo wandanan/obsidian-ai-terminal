@@ -167,17 +167,17 @@ export class ClaudeSDKProvider {
   }
 
   /**
-   * 发送用户消息。对于活跃的 query，推入 AsyncIterable 队列；
-   * 对于尚未启动的，调用 start() 创建会话。
+   * 发送用户消息。活跃 query 时推入 AsyncIterable 队列；
+   * query 已终止时用 resume 重启保留上下文。
    */
   sendMessage(content: string): void {
     if (!this.queryHandle || !this.isRunning) {
-      // 尚未启动或已终止 → 新建会话
-      this.start(content);
+      // 已终止或未启动 → 传 _sessionId 保留会话历史
+      this.start(content, this._sessionId || undefined);
       return;
     }
 
-    // 活跃会话 → 推入消息队列，由 createMessageStream 的 generator 消费
+    // 活跃会话 → 推入消息队列
     console.log("[sdk-provider] queueing message:", content.substring(0, 50));
     const userMsg: SDKUserMessage = {
       type: "user",
