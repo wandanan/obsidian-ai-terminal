@@ -12,8 +12,6 @@ const MIN_INSERT_LENGTH = 20;
 const MIN_CHUNK = 5;
 const MAX_CHUNK = 25;
 
-const revealEffect = StateEffect.define<number>();
-
 /** Used only so update() skips re-triggering during stream-in dispatch. */
 const streamInEffect = StateEffect.define<void>();
 
@@ -53,16 +51,31 @@ class StreamingPluginValue {
 	}
 
 	update(update: ViewUpdate): void {
-		// ① Classify effects first
+		// ① User text input → clear decorations and bail.
+		//    No need to run animation logic for user keystrokes.
+		for (const tr of update.transactions) {
+			if (
+				tr.isUserEvent("input.type") ||
+				tr.isUserEvent("delete.backward") ||
+				tr.isUserEvent("delete.forward")
+			) {
+				if (this.decorations !== Decoration.none) {
+					this.clearTimers();
+					this.isStreamingIn = false;
+					this.decorations = Decoration.none;
+				}
+				return;
+			}
+		}
+
+		// ② Classify effects
 		let hasTrigger = false;
 		let hasStreamIn = false;
-		let hasReveal = false;
 
 		for (const tr of update.transactions) {
 			for (const e of tr.effects) {
 				if (e.is(triggerAnimationEffect)) hasTrigger = true;
 				if (e.is(streamInEffect)) hasStreamIn = true;
-				if (e.is(revealEffect)) hasReveal = true;
 			}
 		}
 
@@ -75,12 +88,10 @@ class StreamingPluginValue {
 		// Our own dispatch just to trigger re-render → skip
 		if (hasStreamIn) return;
 
-		if (hasReveal) return;
-
 		// During stream-in, ignore everything
 		if (this.isStreamingIn) return;
 
-		// ② Normal: detect large external edits and animate changed parts
+		// ③ Normal: detect large external edits and animate changed parts
 		if (!update.transactions.length || !update.docChanged) return;
 
 		let hasLargeChange = false;
@@ -167,11 +178,11 @@ class StreamingPluginValue {
 		}
 		this.decorations = builder.finish();
 
-		// Cleanup after all animations finish
+		// Schedule cleanup — clear decorations after animation ends.
+		// No dispatch needed; next user event triggers natural re-render.
 		const totalMs = Math.round(chunks.length * delayMs) + 1200;
 		this.cleanupTimer = setTimeout(() => {
 			this.decorations = Decoration.none;
-				this.safeDispatch([revealEffect.of(-1)]);
 		}, totalMs);
 	}
 
@@ -227,7 +238,7 @@ class StreamingPluginValue {
 		// Dispatch to trigger CM6 re-render
 		this.safeDispatch([streamInEffect.of(undefined)]);
 
-		// Cleanup after last animation finishes
+		// Schedule cleanup — clear decorations after animation ends
 		const lastDelay = numChunks <= firstScreenChunks
 			? Math.round((numChunks - 1) * phase1Delay)
 			: phase1End + Math.round((numChunks - 1 - firstScreenChunks) * phase2Delay);
@@ -235,7 +246,6 @@ class StreamingPluginValue {
 		this.cleanupTimer = setTimeout(() => {
 			this.isStreamingIn = false;
 			this.decorations = Decoration.none;
-				this.safeDispatch([revealEffect.of(-1)]);
 		}, totalMs);
 	}
 
