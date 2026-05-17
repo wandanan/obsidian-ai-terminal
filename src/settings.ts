@@ -37,11 +37,11 @@ export const DEFAULT_SETTINGS: AIPluginSettings = {
 };
 
 export class AISettingTab extends PluginSettingTab {
-  plugin: { settings: AIPluginSettings; saveSettings: () => Promise<void> };
+  plugin: { settings: AIPluginSettings; saveSettings: () => Promise<void>; applySystemRules: (rules: string) => void };
   private modelManager: ModelManager;
   private skillManager: SkillManager;
 
-  constructor(app: App, plugin: { settings: AIPluginSettings; saveSettings: () => Promise<void> }) {
+  constructor(app: App, plugin: { settings: AIPluginSettings; saveSettings: () => Promise<void>; applySystemRules: (rules: string) => void }) {
     super(app, plugin as any);
     this.plugin = plugin;
     const homeDir = process.env.HOME || process.env.USERPROFILE || '';
@@ -142,6 +142,7 @@ export class AISettingTab extends PluginSettingTab {
           .onChange(async (value) => {
             this.plugin.settings.systemRules = value;
             await this.plugin.saveSettings();
+            this.plugin.applySystemRules(value);
           });
         text.inputEl.rows = 6;
         text.inputEl.style.fontFamily = 'var(--font-mono)';

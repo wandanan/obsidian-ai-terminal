@@ -116,9 +116,14 @@ export class ClaudeSDKProvider {
     }
   }
 
-  /** 设置自定义系统规则（对应 SDK options.systemPrompt） */
+  /** 设置自定义系统规则（对应 SDK options.systemPrompt）。kill 查询使下次 start() 生效 */
   setSystemRules(rules: string): void {
+    if (this._systemRules === rules) return;
     this._systemRules = rules;
+    console.log("[sdk-provider] systemRules updated, killing query for immediate effect");
+    if (this.isRunning) {
+      this.kill();
+    }
   }
 
   /** 运行时更新模型配置。kill 当前查询后通过 resume 保留上下文。 */

@@ -601,6 +601,14 @@ export class UIModeView extends ItemView {
   getDisplayText(): string { return `AI Chat (${this.options.toolName})`; }
   getIcon(): string { return "bot"; }
 
+  /** 由插件调用：实时推送系统规则到所有活跃 Tab */
+  updateSystemRules(rules: string): void {
+    this.options.systemRules = rules;
+    for (const tab of this.tabs) {
+      tab.client.setSystemRules(rules);
+    }
+  }
+
   // ─── Lifecycle ───
 
   async onOpen(): Promise<void> {

@@ -234,6 +234,17 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
     this.app.workspace.detachLeavesOfType(UI_MODE_VIEW_TYPE);
   }
 
+  /** 实时推送系统规则到所有活跃 UI Chat 视图 */
+  applySystemRules(rules: string): void {
+    this.settings.systemRules = rules;
+    const leaves = this.app.workspace.getLeavesOfType(UI_MODE_VIEW_TYPE);
+    for (const leaf of leaves) {
+      if (leaf.view instanceof UIModeView) {
+        leaf.view.updateSystemRules(rules);
+      }
+    }
+  }
+
   async saveSettings() {
     await this.saveData(this.settings);
   }
