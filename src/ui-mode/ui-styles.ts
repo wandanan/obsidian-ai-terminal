@@ -416,6 +416,57 @@ const CSS_CONTENT = `
 /* ─── Tool Call Cards ─── */
 /* ═══ 工具链动效组件 (Tool Chain Growth Animation) ═══ */
 /* ═══ 工具链动效组件 (Tool Chain Growth Animation) ═══ */
+/* ═══ 三段固定布局：工具链 → 状态词 → 思考内容 ═══ */
+.ui-turn-chain-slot {
+  min-height: 22px;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 0;
+}
+.ui-turn-status-slot {
+  display: none;
+  min-height: 18px;
+  font-size: 11px;
+  color: var(--color-text-faint);
+  font-family: var(--font-mono);
+  padding: 2px 0;
+}
+.ui-turn-thinking-slot {
+  display: none;
+  margin-top: 4px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(135deg,
+    rgba(184, 106, 76, 0.03) 0%,
+    var(--color-surface) 100%
+  );
+  border-left: 2px solid rgba(184, 106, 76, 0.3);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  color: var(--color-text-muted);
+  white-space: pre-wrap;
+  height: 78px;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  position: relative;
+}
+.ui-turn-thinking-slot[data-active="true"]::after {
+  content: "";
+  display: inline-block;
+  width: 6px; height: 13px;
+  background: rgba(184, 106, 76, 0.7);
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  animation: blink 0.8s infinite;
+}
+.ui-stream-status-spinner { display: inline-flex; align-items: center; margin-right: 4px; }
+.ui-stream-status-spinner svg { width: 12px; height: 12px; }
+.ui-stream-status-word { color: var(--color-text-muted); }
+.ui-stream-status-meta { color: var(--color-text-faint); margin-left: 4px; }
+
+/* ── 工具链 ── */
 .ui-comp-tools.tool-chain {
   display: flex;
   flex-direction: row;

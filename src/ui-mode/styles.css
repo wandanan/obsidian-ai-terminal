@@ -222,6 +222,60 @@
 
 /* ═══ 工具链动效组件 (Tool Chain Growth Animation) ═══ */
 /* ═══ 工具链动效组件 (Tool Chain Growth Animation) ═══ */
+/* ═══ 三段固定布局：工具链 → 状态词 → 思考内容 ═══ */
+.ui-turn-chain-slot {
+  min-height: 22px;  /* 防止空链时塌陷 */
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 0;
+}
+.ui-turn-status-slot {
+  display: none;  /* 默认隐藏，有活动时显示 */
+  min-height: 18px;
+  font-size: 11px;
+  color: var(--text-faint);
+  font-family: var(--font-monospace);
+  padding: 2px 0;
+}
+.ui-turn-thinking-slot {
+  display: none;  /* 默认隐藏，有思考内容时显示 */
+  margin-top: 4px;
+  padding: 10px 14px;
+  border-radius: 6px;
+  background: linear-gradient(135deg,
+    rgba(184, 106, 76, 0.03) 0%,
+    var(--background-secondary-alt) 100%
+  );
+  border-left: 2px solid rgba(184, 106, 76, 0.3);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-muted);
+  white-space: pre-wrap;
+  height: 78px;
+  overflow: hidden;
+  font-family: var(--font-monospace);
+  position: relative;
+}
+/* 思考内容末尾流式光标 */
+.ui-turn-thinking-slot[data-active="true"]::after {
+  content: '';
+  display: inline-block;
+  width: 6px; height: 13px;
+  background: rgba(184, 106, 76, 0.7);
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  animation: blink 0.8s infinite;
+}
+
+/* 流式状态指示器（在状态槽内） */
+.ui-stream-status-spinner { display: inline-flex; align-items: center; margin-right: 4px; }
+.ui-stream-status-spinner svg { width: 12px; height: 12px; }
+.ui-stream-status-word { color: var(--text-muted); }
+.ui-stream-status-meta { color: var(--text-faint); margin-left: 4px; }
+
+/* ── 工具链 ── */
 .ui-comp-tools.tool-chain {
   display: flex;
   flex-direction: row;

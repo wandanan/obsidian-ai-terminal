@@ -103,56 +103,64 @@ export function addSystemMessage(messagesContainer: HTMLElement, text: string): 
   forceScrollToBottom(messagesContainer);
 }
 
-export function startAITurn(messagesContainer: HTMLElement, toolName: string): HTMLElement {
+export function startAITurn(messagesContainer: HTMLElement, toolName: string, turnSlots: TurnSlots): HTMLElement {
   const turn = messagesContainer.createDiv({ cls: "ui-ai-turn" });
   const label = turn.createDiv({ cls: "ui-ai-turn-label" });
   label.textContent = toolName;
-  // 等待动画点
-  const dots = label.createSpan({ cls: "ui-ai-turn-dots" });
+
+  // 三层固定结构：工具链 → 状态词 → 思考内容
+  turnSlots.chainEl = turn.createDiv({ cls: "ui-turn-chain-slot" });
+  turnSlots.statusEl = turn.createDiv({ cls: "ui-turn-status-slot" });
+  turnSlots.thinkingBodyEl = turn.createDiv({ cls: "ui-turn-thinking-slot" });
+  // 思考框初始隐藏，有内容时才显示
+  turnSlots.thinkingBodyEl.style.display = "none";
+
   forceScrollToBottom(messagesContainer);
   return turn;
 }
 
+export interface TurnSlots {
+  chainEl: HTMLElement | null;
+  statusEl: HTMLElement | null;
+  thinkingBodyEl: HTMLElement | null;
+}
+
+let _statusWordIdx = 0;
+export function renderStatusWord(statusEl: HTMLElement | null, visible: boolean): void {
+  if (!statusEl) return;
+  if (visible) {
+    statusEl.textContent = STATUS_WORDS[_statusWordIdx++ % STATUS_WORDS.length];
+    statusEl.style.display = "block";
+  } else {
+    statusEl.style.display = "none";
+  }
+}
+
+export function setThinkingActive(bodyEl: HTMLElement | null, active: boolean): void {
+  if (!bodyEl) return;
+  if (active) {
+    bodyEl.setAttribute("data-active", "true");
+  } else {
+    bodyEl.removeAttribute("data-active");
+  }
+}
+
 // ─── Three independent visual components ───
 
+// 旋转单词列表
+const STATUS_WORDS = [
+  "Photosynthesizing…", "Synthesizing…", "Computing…",
+  "Reasoning…", "Analyzing…", "Processing…", "Brainstorming…",
+];
+
 export function renderThinking(
-  turnEl: HTMLElement,
-  compRef: { el: HTMLElement | null },
-  text: string,
-  recyclableBody?: HTMLElement | null
+  _turnEl: HTMLElement,
+  thinkingBodyEl: HTMLElement | null,
+  text: string
 ): void {
-  turnEl.querySelectorAll(".ui-ai-turn-dots").forEach(el => el.remove());
-
-  if (!compRef.el) {
-    if (recyclableBody && recyclableBody.parentElement?.classList.contains("ui-comp-thinking")) {
-      // 跨迭代回收：移动已有思考组件到末尾保持时间顺序
-      const comp = recyclableBody.parentElement;
-      turnEl.appendChild(comp);
-      compRef.el = recyclableBody;
-    } else {
-      const comp = turnEl.createDiv({ cls: "ui-comp ui-comp-thinking" });
-      const header = comp.createDiv({ cls: "ui-comp-thinking-header" });
-      header.setAttribute("data-open", "true");
-      const brainSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M9 13a4.5 4.5 0 0 0 3-4"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M12 13h4"/><path d="M12 18h6a2 2 0 0 1 2 2v1"/><path d="M12 8h8"/><path d="M16 8V5a2 2 0 0 1 2-2"/><circle cx="16" cy="13" r=".5"/><circle cx="18" cy="3" r=".5"/><circle cx="20" cy="21" r=".5"/><circle cx="20" cy="8" r=".5"/></svg>`;
-      const chevronSvg = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><polyline points="6 9 12 15 18 9"/></svg>`;
-      header.innerHTML = `${brainSvg} <span class="ui-comp-thinking-title">思考过程</span> <span class="ui-comp-thinking-toggle">${chevronSvg}</span>`;
-      const body = comp.createDiv({ cls: "ui-comp-thinking-body" });
-      // 思考内容默认可见，展示智能体"边想边行动"的特点
-      body.style.display = "block";
-      compRef.el = body;
-
-      header.addEventListener("click", () => {
-        const open = body.style.display === "none";
-        body.style.display = open ? "block" : "none";
-        header.setAttribute("data-open", String(open));
-      });
-    }
-  }
-
-  // 流式写入时标记为活跃，末尾显示铜色闪烁光标
-  compRef.el.textContent = text;
-  const comp = compRef.el.parentElement;
-  if (comp) comp.setAttribute("data-active", "true");
+  if (!thinkingBodyEl) return;
+  thinkingBodyEl.style.display = "block";
+  thinkingBodyEl.textContent = text;
 }
 
 // 创建工具链连接器（——●—— 光效连线）
@@ -172,21 +180,14 @@ function triggerReusePulse(el: HTMLElement): void {
 }
 
 export function renderToolCall(
-  turnEl: HTMLElement,
-  compRef: { el: HTMLElement | null },
+  chainEl: HTMLElement,
   toolName: string,
   partialInput: string,
-  currentToolRowRef: { el: HTMLElement | null },
-  _recyclableRow?: HTMLElement | null
+  currentToolRowRef: { el: HTMLElement | null }
 ): void {
-  turnEl.querySelectorAll(".ui-ai-turn-dots").forEach(el => el.remove());
-
-  if (!compRef.el) {
-    const tools = turnEl.createDiv({ cls: "ui-comp ui-comp-tools tool-chain" });
-    compRef.el = tools;
+  if (!chainEl.classList.contains("tool-chain")) {
+    chainEl.addClass("tool-chain");
   }
-
-  const chainEl = compRef.el;
 
   // 查找该工具是否已在链中
   const existingNode = chainEl.querySelector(`.ui-tool-row.node[data-tool-name="${CSS.escape(toolName)}"]`) as HTMLElement | null;

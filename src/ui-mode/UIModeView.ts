@@ -44,6 +44,9 @@ import {
   svgXCircle,
   svgRefreshCw,
   summarizeToolInputCompact,
+  renderStatusWord,
+  setThinkingActive,
+  type TurnSlots,
 } from "./ui-components";
 import { escapeHtml } from "./ui-markdown";
 import { SessionRegistry } from "../core/session-registry";
@@ -125,14 +128,11 @@ interface UITab {
   deniedTools: DeniedToolCall[];
   slashCommands: string[];
 
-  // Component references
+  // Component references — fixed 3-tier turn structure
   currentTurnEl: HTMLElement | null;
-  compThinkingRef: { el: HTMLElement | null };
-  compToolsRef: { el: HTMLElement | null };
-  compContentRef: { el: HTMLElement | null };
-  currentToolRowRef: { el: HTMLElement | null };
-  _lastToolRowEl: HTMLElement | null;  // survives agentic loop resets for row recycling
-  _lastThinkingBodyEl: HTMLElement | null;  // survives agentic loop resets for thinking recycling
+  turnSlots: TurnSlots | null;
+  currentToolRowEl: HTMLElement | null;  // currently active tool row in chain
+  compContentRef: { el: HTMLElement | null };  // final text content (not fixed height)
 
   // Status bar
   messageStartTime: number;
@@ -140,7 +140,6 @@ interface UITab {
   wordRotator: number | null;
   currentOutputTokens: number;
   isThinking: boolean;
-  statusBarEl: HTMLElement | null;
   wordIndex: number;
 
   // Tab UI
@@ -1237,18 +1236,14 @@ export class UIModeView extends ItemView {
       messageQueue: [],
       isComposing: false,
       currentTurnEl: null,
-      compThinkingRef: { el: null },
-      compToolsRef: { el: null },
+      turnSlots: null,
+      currentToolRowEl: null,
       compContentRef: { el: null },
-      currentToolRowRef: { el: null },
-      _lastToolRowEl: null,
-      _lastThinkingBodyEl: null,
       messageStartTime: 0,
       statusTimer: null,
       wordRotator: null,
       currentOutputTokens: 0,
       isThinking: false,
-      statusBarEl: null,
       wordIndex: 0,
       tabBtnEl,
       closeBtnEl,
@@ -1541,10 +1536,8 @@ export class UIModeView extends ItemView {
     tab.currentOutputTokens = 0;
     tab.isThinking = false;
     tab.wordIndex = 0;
-    if (tab.currentTurnEl) {
-      tab.statusBarEl = tab.currentTurnEl.createDiv({ cls: "ui-stream-status" });
-      this.updateStatusBar(tab);
-    }
+    // 使用固定状态槽，初始显示旋转单词
+    renderStatusWord(tab.turnSlots?.statusEl ?? null, true);
     tab.statusTimer = window.setInterval(() => this.updateStatusBar(tab), 1000);
     tab.wordRotator = window.setInterval(() => {
       const list = tab.isThinking ? this._thinkingWords : this._outputWords;
@@ -1554,14 +1547,16 @@ export class UIModeView extends ItemView {
   }
 
   private updateStatusBar(tab: UITab): void {
-    if (!tab.statusBarEl) return;
+    const statusEl = tab.turnSlots?.statusEl;
+    if (!statusEl) return;
     const elapsed = Math.floor((Date.now() - tab.messageStartTime) / 1000);
     const list = tab.isThinking ? this._thinkingWords : this._outputWords;
     const word = list[tab.wordIndex % list.length];
     const tokensStr =
       tab.currentOutputTokens > 0 ? ` · ↓ ${tab.currentOutputTokens} tokens` : "";
     const turnStr = tab.turnCount > 0 ? ` · #${tab.turnCount + 1}` : "";
-    tab.statusBarEl.innerHTML = `<span class="ui-stream-status-spinner">${svgLoader()}</span> <span class="ui-stream-status-word">${word}</span> <span class="ui-stream-status-meta">(${elapsed}s${tokensStr}${turnStr})</span>`;
+    statusEl.innerHTML = `<span class="ui-stream-status-spinner">${svgLoader()}</span> <span class="ui-stream-status-word">${word}</span> <span class="ui-stream-status-meta">(${elapsed}s${tokensStr}${turnStr})</span>`;
+    statusEl.style.display = "block";
   }
 
   private clearStatusTracking(tab: UITab): void {
@@ -1573,9 +1568,10 @@ export class UIModeView extends ItemView {
       clearInterval(tab.wordRotator);
       tab.wordRotator = null;
     }
-    if (tab.statusBarEl) {
-      tab.statusBarEl.remove();
-      tab.statusBarEl = null;
+    // 隐藏状态词而不是移除 DOM
+    const statusEl = tab.turnSlots?.statusEl;
+    if (statusEl) {
+      statusEl.style.display = "none";
     }
   }
 
@@ -1617,21 +1613,13 @@ export class UIModeView extends ItemView {
         };
         if (!tab.turnActive) {
           tab.turnActive = true;
-          tab.currentTurnEl = startAITurn(tab.messagesEl, this.options.toolName);
-          tab.compThinkingRef.el = null;
-          tab.compToolsRef.el = null;
+          tab.turnSlots = { chainEl: null, statusEl: null, thinkingBodyEl: null };
+          tab.currentTurnEl = startAITurn(tab.messagesEl, this.options.toolName, tab.turnSlots);
           tab.compContentRef.el = null;
-          tab.currentToolRowRef.el = null;
+          tab.currentToolRowEl = null;
         } else {
-          // Agentic loop: reset thinking/content refs for chronological order.
-          // Keep compToolsRef — all tools share ONE immutable chain container.
-          // currentToolRowRef persists so renderToolCall can find the active node.
-          tab._lastThinkingBodyEl = tab.compThinkingRef.el;
-          tab.compThinkingRef.el = null;
+          // Agentic loop: 三段结构位置固定不变，只需清理运行状态
           tab.compContentRef.el = null;
-          tab.currentTurnEl
-            ?.querySelectorAll(".ui-tool-status-running")
-            .forEach((el) => el.remove());
         }
         this.startStatusTracking(tab);
         break;
@@ -1652,7 +1640,6 @@ export class UIModeView extends ItemView {
       }
       case "content_block_delta": {
         if (!tab.streamingState) break;
-        if (!tab.statusBarEl) this.startStatusTracking(tab);
         const delta = e.delta;
         if ("type" in delta) {
           if (delta.type === "text_delta") {
@@ -1667,25 +1654,20 @@ export class UIModeView extends ItemView {
             scrollToBottom(tab.messagesEl);
           } else if (delta.type === "thinking_delta") {
             tab.streamingState.thinkingContent += delta.thinking;
-            renderThinking(
-              tab.currentTurnEl!,
-              tab.compThinkingRef,
-              tab.streamingState.thinkingContent,
-              tab._lastThinkingBodyEl,
-            );
-            tab._lastThinkingBodyEl = null;  // consumed after first delta
+            const bodyEl = tab.turnSlots?.thinkingBodyEl ?? null;
+            renderThinking(tab.currentTurnEl!, bodyEl, tab.streamingState.thinkingContent);
+            setThinkingActive(bodyEl, true);
             tab.isThinking = true;
             this.updateStatusBar(tab);
             scrollToBottom(tab.messagesEl);
           } else if (delta.type === "input_json_delta") {
             tab.streamingState.toolInput += delta.partial_json;
-            renderToolCall(
-              tab.currentTurnEl!,
-              tab.compToolsRef,
-              tab.streamingState.toolName,
-              tab.streamingState.toolInput,
-              tab.currentToolRowRef,
-            );
+            const chainEl = tab.turnSlots?.chainEl;
+            if (chainEl) {
+              const rowRef = { el: tab.currentToolRowEl };
+              renderToolCall(chainEl, tab.streamingState.toolName, tab.streamingState.toolInput, rowRef);
+              tab.currentToolRowEl = rowRef.el;
+            }
             scrollToBottom(tab.messagesEl);
           }
         }
@@ -1701,8 +1683,8 @@ export class UIModeView extends ItemView {
         };
         if (msgDelta.delta && "stop_reason" in msgDelta.delta) {
           const stopReason = msgDelta.delta.stop_reason;
-          if (stopReason === "tool_use" && tab.currentToolRowRef.el) {
-            const status = tab.currentToolRowRef.el.querySelector(".ui-tool-status");
+          if (stopReason === "tool_use" && tab.currentToolRowEl) {
+            const status = tab.currentToolRowEl.querySelector(".ui-tool-status");
             if (status)
               status.innerHTML = `<span class="ui-status-running">${svgLoader()}</span>`;
             scrollToBottom(tab.messagesEl);
@@ -1718,13 +1700,9 @@ export class UIModeView extends ItemView {
         break;
       }
       case "message_stop": {
-        tab.currentTurnEl
-          ?.querySelectorAll(".ui-status-running")
-          .forEach((el) => el.remove());
-        // 思考完成，移除流式光标
-        tab.currentTurnEl
-          ?.querySelectorAll(".ui-comp-thinking[data-active]")
-          .forEach((el) => el.removeAttribute("data-active"));
+        // 停止旋转单词和思考光标
+        setThinkingActive(tab.turnSlots?.thinkingBodyEl ?? null, false);
+        renderStatusWord(tab.turnSlots?.statusEl ?? null, false);
         tab.streamingState = null;
         this.clearStatusTracking(tab);
         break;
@@ -1746,18 +1724,18 @@ export class UIModeView extends ItemView {
       if (item.type === "tool_result") {
         if (item.is_error && isPermissionError(item.content)) continue;
 
-        if (tab.currentToolRowRef.el) {
-          tab.currentToolRowRef.el.addClass("ui-tool-row-done");
-          tab.currentToolRowRef.el.removeClass("processing");
-          const cursor = tab.currentToolRowRef.el.querySelector(".cursor");
+        if (tab.currentToolRowEl) {
+          tab.currentToolRowEl.addClass("ui-tool-row-done");
+          tab.currentToolRowEl.removeClass("processing");
+          const cursor = tab.currentToolRowEl.querySelector(".cursor");
           if (cursor) (cursor as HTMLElement).style.display = "none";
           // 状态节点类名（带动画）
           if (item.is_error) {
-            tab.currentToolRowRef.el.addClass("error");
+            tab.currentToolRowEl.addClass("error");
           } else {
-            tab.currentToolRowRef.el.addClass("success");
+            tab.currentToolRowEl.addClass("success");
           }
-          const status = tab.currentToolRowRef.el.querySelector(".ui-tool-status");
+          const status = tab.currentToolRowEl.querySelector(".ui-tool-status");
           if (status) {
             if (item.is_error) {
               status.innerHTML = `<span class="ui-status-error">${svgXCircle()}</span>`;
@@ -1922,7 +1900,7 @@ export class UIModeView extends ItemView {
     tab.compThinkingRef.el = null;
     tab.compToolsRef.el = null;
     tab.compContentRef.el = null;
-    tab.currentToolRowRef.el = null;
+    tab.currentToolRowEl = null;
     const cost = event.total_cost_usd;
     if (cost > 0) {
       tab.lastCost = `$${cost.toFixed(4)} · ${event.duration_ms}ms`;
@@ -1985,7 +1963,7 @@ export class UIModeView extends ItemView {
     tab.compThinkingRef.el = null;
     tab.compToolsRef.el = null;
     tab.compContentRef.el = null;
-    tab.currentToolRowRef.el = null;
+    tab.currentToolRowEl = null;
     this.inputManager?.setSendEnabled(true);
     this.updateSendBtnState(tab);
     if (message) addSystemMessage(tab.messagesEl, message);
