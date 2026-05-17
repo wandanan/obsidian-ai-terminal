@@ -4,8 +4,10 @@ import process from "node:process";
 
 const production = process.argv[2] === "production";
 
+// 确保 dist 目录存在
+fs.mkdirSync("dist", { recursive: true });
 // 构建前删除旧文件，避免 Windows 文件锁导致覆写失败
-try { fs.unlinkSync("main.js"); } catch { /* 不存在则忽略 */ }
+try { fs.unlinkSync("dist/main.js"); } catch { /* 不存在则忽略 */ }
 
 await esbuild.build({
   entryPoints: ["src/main.ts"],
@@ -38,16 +40,13 @@ await esbuild.build({
   },
   sourcemap: production ? false : "inline",
   minify: production,
-  outfile: "main.js",
+  outfile: "dist/main.js",
   logLevel: "info",
-  // define removed — post-build patch handles import.meta.url in bundled SDK
 });
 
 // Post-build patch: fix import.meta.url in bundled ESM->CJS SDK code
-// esbuild replaces import.meta with an empty object {}, causing fileURLToPath(undefined) to crash.
-// We locate all `fileURLToPath(XXX.url)` calls and patch the corresponding `XXX={}` assignment.
 {
-  let mainJs = fs.readFileSync("main.js", "utf8");
+  let mainJs = fs.readFileSync("dist/main.js", "utf8");
   const regex = /fileURLToPath\)\(([a-zA-Z_$][a-zA-Z0-9_$]*)\.url\)/g;
   const varsToPatch = new Set();
   let m;
@@ -67,16 +66,16 @@ await esbuild.build({
       console.log(`  patched import.meta.url fallback for variable: ${varName}`);
     }
   }
-  fs.writeFileSync("main.js", mainJs);
+  fs.writeFileSync("dist/main.js", mainJs);
 }
 
-// Copy the PTY bridge script to the output directory
-fs.copyFileSync("src/pty-bridge.js", "pty-bridge.js");
+// Copy the PTY bridge script to dist
+fs.copyFileSync("src/pty-bridge.js", "dist/pty-bridge.js");
 console.log("  pty-bridge.js  copied");
 
 // Build styles.css: concatenate xterm.css + plugin styles + ui-mode styles
 const xtermCss = fs.readFileSync("node_modules/@xterm/xterm/css/xterm.css", "utf8");
 const pluginCss = fs.readFileSync("styles.css", "utf8");
 const uiModeCss = fs.readFileSync("src/ui-mode/styles.css", "utf8");
-fs.writeFileSync("styles-out.css", xtermCss + "\n" + pluginCss + "\n" + uiModeCss);
+fs.writeFileSync("dist/styles-out.css", xtermCss + "\n" + pluginCss + "\n" + uiModeCss);
 console.log("  styles-out.css  built (@xterm/xterm v6 CSS + plugin styles + ui-mode styles)");

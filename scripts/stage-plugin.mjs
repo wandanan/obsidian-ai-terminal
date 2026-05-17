@@ -10,30 +10,27 @@ function resetDirectory(targetPath) {
   fs.mkdirSync(targetPath, { recursive: true });
 }
 
-function copyFile(relativePath) {
-  fs.copyFileSync(
-    path.join(projectRoot, relativePath),
-    path.join(pluginRoot, relativePath)
-  );
-}
+const distRoot = path.join(projectRoot, "dist");
 
-function copyDirectory(sourceRelativePath, destinationRelativePath) {
-  fs.cpSync(
-    path.join(projectRoot, sourceRelativePath),
-    path.join(pluginRoot, destinationRelativePath),
-    { recursive: true }
-  );
+function copyDistFile(filename) {
+  fs.copyFileSync(path.join(distRoot, filename), path.join(pluginRoot, filename));
+}
+function copyRootFile(filename) {
+  fs.copyFileSync(path.join(projectRoot, filename), path.join(pluginRoot, filename));
+}
+function copyNodeModule(srcRel, dstRel) {
+  fs.cpSync(path.join(projectRoot, srcRel), path.join(pluginRoot, dstRel), { recursive: true });
 }
 
 resetDirectory(pluginRoot);
 fs.mkdirSync(path.join(pluginRoot, "node_modules"), { recursive: true });
 
-copyFile("main.js");
-copyFile("manifest.json");
-copyFile("styles-out.css");
+copyDistFile("main.js");
+copyRootFile("manifest.json");
+copyDistFile("styles-out.css");
 fs.renameSync(path.join(pluginRoot, "styles-out.css"), path.join(pluginRoot, "styles.css"));
-copyFile("pty-bridge.js");
-copyDirectory("node_modules/node-pty", "node_modules/node-pty");
+copyDistFile("pty-bridge.js");
+copyNodeModule("node_modules/node-pty", "node_modules/node-pty");
 
 console.log(`Staged plugin at: ${pluginRoot}`);
 
@@ -59,7 +56,6 @@ for (const pkgName of sdkNativePackages) {
 // Determine possible vault roots: parent of project, or project itself
 const possibleVaultRoots = [
   path.resolve(projectRoot, ".."),   // project is inside vault
-  projectRoot,                       // project itself is the vault
 ];
 
 function syncToVault(vaultRoot) {

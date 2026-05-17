@@ -1,7 +1,4 @@
 node_modules/
-main.js
-/pty-bridge.js
-styles-out.css
+dist/
 stage/
-CLAUDE.
-docs/
+.obsidian/
