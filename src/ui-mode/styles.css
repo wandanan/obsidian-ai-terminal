@@ -193,16 +193,31 @@
 }
 .ui-comp-thinking-body {
   margin-top: 6px;
-  padding: 8px 12px;
+  padding: 10px 14px;
   border-radius: 6px;
-  background: var(--background-secondary-alt);
+  background: linear-gradient(135deg,
+    rgba(184, 106, 76, 0.03) 0%,
+    var(--background-secondary-alt) 100%
+  );
+  border-left: 2px solid rgba(184, 106, 76, 0.3);
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.6;
   color: var(--text-muted);
   white-space: pre-wrap;
-  max-height: 200px;
-  overflow-y: auto;
-  display: none;
+  height: 78px;  /* 3行(19.2px×3) + 上下padding各10px */
+  overflow: hidden;  /* 严格裁剪第4行 */
+  font-family: var(--font-monospace);
+  position: relative;
+}
+/* 思考内容末尾流式光标 */
+.ui-comp-thinking[data-active="true"] .ui-comp-thinking-body::after {
+  content: '';
+  display: inline-block;
+  width: 6px; height: 13px;
+  background: rgba(184, 106, 76, 0.7);
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  animation: blink 0.8s infinite;
 }
 
 /* ═══ 工具链动效组件 (Tool Chain Growth Animation) ═══ */

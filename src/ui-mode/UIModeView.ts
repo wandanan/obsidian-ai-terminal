@@ -1721,6 +1721,10 @@ export class UIModeView extends ItemView {
         tab.currentTurnEl
           ?.querySelectorAll(".ui-status-running")
           .forEach((el) => el.remove());
+        // 思考完成，移除流式光标
+        tab.currentTurnEl
+          ?.querySelectorAll(".ui-comp-thinking[data-active]")
+          .forEach((el) => el.removeAttribute("data-active"));
         tab.streamingState = null;
         this.clearStatusTracking(tab);
         break;

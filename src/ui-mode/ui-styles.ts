@@ -200,7 +200,7 @@ const CSS_CONTENT = `
 /* ─── Chat Area ─── */
 .chat-area {
   flex: 1;
-  overflow-y: auto;
+  overflow: hidden;  /* 严格裁剪第4行 */
   padding: var(--space-md);
   display: flex;
   flex-direction: column;
@@ -385,17 +385,32 @@ const CSS_CONTENT = `
 }
 
 .ui-comp-thinking-body {
-  margin-top: var(--space-sm);
-  padding: var(--space-sm) var(--space-md);
+  margin-top: 6px;
+  padding: 10px 14px;
   border-radius: var(--radius-sm);
-  background: var(--color-surface-hover);
+  background: linear-gradient(135deg,
+    rgba(184, 106, 76, 0.03) 0%,
+    var(--color-surface) 100%
+  );
+  border-left: 2px solid rgba(184, 106, 76, 0.3);
   font-size: var(--text-xs);
-  line-height: var(--leading-relaxed);
+  line-height: 1.6;
   color: var(--color-text-muted);
   white-space: pre-wrap;
-  max-height: 200px;
-  overflow-y: auto;
-  display: none;
+  height: 78px;  /* 固定 3 行高度，避免页面跳动 */
+  overflow: hidden;  /* 严格裁剪第4行 */
+  font-family: var(--font-mono);
+  position: relative;
+}
+/* 思考内容末尾流式光标 */
+.ui-comp-thinking[data-active="true"] .ui-comp-thinking-body::after {
+  content: "";
+  display: inline-block;
+  width: 6px; height: 13px;
+  background: rgba(184, 106, 76, 0.7);
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  animation: blink 0.8s infinite;
 }
 
 /* ─── Tool Call Cards ─── */
@@ -911,7 +926,7 @@ const CSS_CONTENT = `
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
-  overflow-y: auto;
+  overflow: hidden;  /* 严格裁剪第4行 */
   z-index: 100;
 }
 
@@ -933,7 +948,7 @@ const CSS_CONTENT = `
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
-  overflow-y: auto;
+  overflow: hidden;  /* 严格裁剪第4行 */
   z-index: 100;
 }
 
@@ -1081,7 +1096,7 @@ const CSS_CONTENT = `
 /* ─── Messages Container (legacy compat) ─── */
 .ui-mode-messages {
   flex: 1;
-  overflow-y: auto;
+  overflow: hidden;  /* 严格裁剪第4行 */
   padding: var(--space-lg);
   display: flex;
   flex-direction: column;
@@ -1276,7 +1291,7 @@ const CSS_CONTENT = `
 .ui-workflows-popup {
   width: var(--cap-popup-width);
   max-height: var(--cap-popup-max-height);
-  overflow-y: auto;
+  overflow: hidden;  /* 严格裁剪第4行 */
   padding: var(--space-sm);
   flex-direction: column;
   gap: var(--space-xs);
