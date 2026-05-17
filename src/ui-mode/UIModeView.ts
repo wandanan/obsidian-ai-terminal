@@ -1752,9 +1752,9 @@ export class UIModeView extends ItemView {
             };
           }
         ).tool_use_result?.file;
-        if (fileResult && tab.compToolsRef.el) {
+        if (fileResult && tab.currentTurnEl) {
           const fileName = fileResult.filePath.split(/[/\\]/).pop() || fileResult.filePath;
-          const summary = tab.compToolsRef.el.createDiv({ cls: "ui-tool-summary" });
+          const summary = tab.currentTurnEl.createDiv({ cls: "ui-tool-summary" });
           summary.innerHTML = `<span class="ui-tool-summary-name">${escapeHtml(fileName)}</span> <span class="ui-tool-summary-meta">${fileResult.numLines} lines</span>`;
         }
       }
@@ -1897,10 +1897,9 @@ export class UIModeView extends ItemView {
     }
     finalizeAITurn(tab.currentTurnEl);
     tab.currentTurnEl = null;
-    tab.compThinkingRef.el = null;
-    tab.compToolsRef.el = null;
     tab.compContentRef.el = null;
     tab.currentToolRowEl = null;
+    tab.turnSlots = null;
     const cost = event.total_cost_usd;
     if (cost > 0) {
       tab.lastCost = `$${cost.toFixed(4)} · ${event.duration_ms}ms`;
@@ -1960,10 +1959,9 @@ export class UIModeView extends ItemView {
     tab.deniedTools = [];
     finalizeAITurn(tab.currentTurnEl);
     tab.currentTurnEl = null;
-    tab.compThinkingRef.el = null;
-    tab.compToolsRef.el = null;
     tab.compContentRef.el = null;
     tab.currentToolRowEl = null;
+    tab.turnSlots = null;
     this.inputManager?.setSendEnabled(true);
     this.updateSendBtnState(tab);
     if (message) addSystemMessage(tab.messagesEl, message);
