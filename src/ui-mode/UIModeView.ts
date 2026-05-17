@@ -131,6 +131,8 @@ interface UITab {
   compToolsRef: { el: HTMLElement | null };
   compContentRef: { el: HTMLElement | null };
   currentToolRowRef: { el: HTMLElement | null };
+  _lastToolRowEl: HTMLElement | null;  // survives agentic loop resets for row recycling
+  _lastThinkingBodyEl: HTMLElement | null;  // survives agentic loop resets for thinking recycling
 
   // Status bar
   messageStartTime: number;
@@ -1239,6 +1241,8 @@ export class UIModeView extends ItemView {
       compToolsRef: { el: null },
       compContentRef: { el: null },
       currentToolRowRef: { el: null },
+      _lastToolRowEl: null,
+      _lastThinkingBodyEl: null,
       messageStartTime: 0,
       statusTimer: null,
       wordRotator: null,
@@ -1619,13 +1623,12 @@ export class UIModeView extends ItemView {
           tab.compContentRef.el = null;
           tab.currentToolRowRef.el = null;
         } else {
-          // Agentic loop: reset component refs so each iteration's
-          // thinking / tools / content sections are created inline
-          // in chronological order instead of being grouped.
+          // Agentic loop: reset thinking/content refs for chronological order.
+          // Keep compToolsRef — all tools share ONE immutable chain container.
+          // currentToolRowRef persists so renderToolCall can find the active node.
+          tab._lastThinkingBodyEl = tab.compThinkingRef.el;
           tab.compThinkingRef.el = null;
-          tab.compToolsRef.el = null;
           tab.compContentRef.el = null;
-          tab.currentToolRowRef.el = null;
           tab.currentTurnEl
             ?.querySelectorAll(".ui-tool-status-running")
             .forEach((el) => el.remove());
@@ -1668,7 +1671,9 @@ export class UIModeView extends ItemView {
               tab.currentTurnEl!,
               tab.compThinkingRef,
               tab.streamingState.thinkingContent,
+              tab._lastThinkingBodyEl,
             );
+            tab._lastThinkingBodyEl = null;  // consumed after first delta
             tab.isThinking = true;
             this.updateStatusBar(tab);
             scrollToBottom(tab.messagesEl);
@@ -1738,6 +1743,16 @@ export class UIModeView extends ItemView {
         if (item.is_error && isPermissionError(item.content)) continue;
 
         if (tab.currentToolRowRef.el) {
+          tab.currentToolRowRef.el.addClass("ui-tool-row-done");
+          tab.currentToolRowRef.el.removeClass("processing");
+          const cursor = tab.currentToolRowRef.el.querySelector(".cursor");
+          if (cursor) (cursor as HTMLElement).style.display = "none";
+          // 状态节点类名（带动画）
+          if (item.is_error) {
+            tab.currentToolRowRef.el.addClass("error");
+          } else {
+            tab.currentToolRowRef.el.addClass("success");
+          }
           const status = tab.currentToolRowRef.el.querySelector(".ui-tool-status");
           if (status) {
             if (item.is_error) {

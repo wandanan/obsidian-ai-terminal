@@ -23,7 +23,7 @@ export function summarizeToolInputCompact(toolName: string, input: Record<string
     }
     case "Bash": {
       const cmd = String(input.command || "");
-      return cmd.length > 35 ? cmd.substring(0, 35) + "\u2026" : cmd;
+      return cmd.length > 18 ? cmd.substring(0, 18) + "\u2026" : cmd;
     }
     case "Glob": return String(input.pattern || "");
     case "Grep": return `"${input.pattern || ""}"`;
@@ -115,28 +115,56 @@ export function startAITurn(messagesContainer: HTMLElement, toolName: string): H
 
 // ─── Three independent visual components ───
 
-export function renderThinking(turnEl: HTMLElement, compRef: { el: HTMLElement | null }, text: string): void {
+export function renderThinking(
+  turnEl: HTMLElement,
+  compRef: { el: HTMLElement | null },
+  text: string,
+  recyclableBody?: HTMLElement | null
+): void {
   turnEl.querySelectorAll(".ui-ai-turn-dots").forEach(el => el.remove());
 
   if (!compRef.el) {
-    const comp = turnEl.createDiv({ cls: "ui-comp ui-comp-thinking" });
-    const header = comp.createDiv({ cls: "ui-comp-thinking-header" });
-    header.setAttribute("data-open", "false");
-    const brainSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M9 13a4.5 4.5 0 0 0 3-4"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M12 13h4"/><path d="M12 18h6a2 2 0 0 1 2 2v1"/><path d="M12 8h8"/><path d="M16 8V5a2 2 0 0 1 2-2"/><circle cx="16" cy="13" r=".5"/><circle cx="18" cy="3" r=".5"/><circle cx="20" cy="21" r=".5"/><circle cx="20" cy="8" r=".5"/></svg>`;
-    const chevronSvg = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><polyline points="6 9 12 15 18 9"/></svg>`;
-    header.innerHTML = `${brainSvg} <span class="ui-comp-thinking-title">思考过程</span> <span class="ui-comp-thinking-toggle">${chevronSvg}</span>`;
-    const body = comp.createDiv({ cls: "ui-comp-thinking-body" });
-    body.style.display = "none";
-    compRef.el = body;
+    if (recyclableBody && recyclableBody.parentElement?.classList.contains("ui-comp-thinking")) {
+      // 跨迭代回收：移动已有思考组件到末尾保持时间顺序
+      const comp = recyclableBody.parentElement;
+      turnEl.appendChild(comp);
+      compRef.el = recyclableBody;
+    } else {
+      const comp = turnEl.createDiv({ cls: "ui-comp ui-comp-thinking" });
+      const header = comp.createDiv({ cls: "ui-comp-thinking-header" });
+      header.setAttribute("data-open", "false");
+      const brainSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M9 13a4.5 4.5 0 0 0 3-4"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M12 13h4"/><path d="M12 18h6a2 2 0 0 1 2 2v1"/><path d="M12 8h8"/><path d="M16 8V5a2 2 0 0 1 2-2"/><circle cx="16" cy="13" r=".5"/><circle cx="18" cy="3" r=".5"/><circle cx="20" cy="21" r=".5"/><circle cx="20" cy="8" r=".5"/></svg>`;
+      const chevronSvg = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><polyline points="6 9 12 15 18 9"/></svg>`;
+      header.innerHTML = `${brainSvg} <span class="ui-comp-thinking-title">思考过程</span> <span class="ui-comp-thinking-toggle">${chevronSvg}</span>`;
+      const body = comp.createDiv({ cls: "ui-comp-thinking-body" });
+      body.style.display = "none";
+      compRef.el = body;
 
-    header.addEventListener("click", () => {
-      const open = body.style.display === "none";
-      body.style.display = open ? "block" : "none";
-      header.setAttribute("data-open", String(open));
-    });
+      header.addEventListener("click", () => {
+        const open = body.style.display === "none";
+        body.style.display = open ? "block" : "none";
+        header.setAttribute("data-open", String(open));
+      });
+    }
   }
 
   compRef.el.textContent = text;
+}
+
+// 创建工具链连接器（——●—— 光效连线）
+function createConnector(container: HTMLElement, stepIndex: number): void {
+  const conn = container.createDiv({ cls: "tool-connector" });
+  conn.style.setProperty("--delay", `${stepIndex * 0.4}s`);
+  conn.createDiv({ cls: "conn-line" });
+  conn.createDiv({ cls: "conn-photon" });
+  conn.createDiv({ cls: "conn-dot" });
+}
+
+// 触发复用脉冲动效
+function triggerReusePulse(el: HTMLElement): void {
+  el.removeClass("reuse");
+  void el.offsetWidth;
+  el.addClass("reuse");
 }
 
 export function renderToolCall(
@@ -144,32 +172,44 @@ export function renderToolCall(
   compRef: { el: HTMLElement | null },
   toolName: string,
   partialInput: string,
-  currentToolRowRef: { el: HTMLElement | null }
+  currentToolRowRef: { el: HTMLElement | null },
+  _recyclableRow?: HTMLElement | null
 ): void {
   turnEl.querySelectorAll(".ui-ai-turn-dots").forEach(el => el.remove());
 
   if (!compRef.el) {
-    compRef.el = turnEl.createDiv({ cls: "ui-comp ui-comp-tools" });
+    const tools = turnEl.createDiv({ cls: "ui-comp ui-comp-tools tool-chain" });
+    compRef.el = tools;
   }
 
-  // 同一个 tool_use block 内持续更新
-  if (!currentToolRowRef.el || currentToolRowRef.el.dataset.toolName !== toolName) {
-    const row = compRef.el.createDiv({ cls: "ui-tool-row" });
-    row.dataset.toolName = toolName;
+  const chainEl = compRef.el;
+
+  // 查找该工具是否已在链中
+  const existingNode = chainEl.querySelector(`.ui-tool-row.node[data-tool-name="${CSS.escape(toolName)}"]`) as HTMLElement | null;
+
+  if (existingNode) {
+    // 工具已在链中 → 不入链，临时激活 + 脉冲表示复用
+    existingNode.removeClass("ui-tool-row-done");
+    existingNode.addClass("processing");
+    const cursor = existingNode.querySelector(".cursor");
+    if (cursor) (cursor as HTMLElement).style.display = "inline-block";
+    const status = existingNode.querySelector(".ui-tool-status");
+    if (status) status.innerHTML = "";
+    triggerReusePulse(existingNode);
+    currentToolRowRef.el = existingNode;
+  } else {
+    // 新工具入链：创建节点 + 入链动效 + 连接器
+    const existingRows = chainEl.querySelectorAll(".ui-tool-row.node");
+    const stepIdx = existingRows.length;
+    if (stepIdx > 0) {
+      createConnector(chainEl, stepIdx);
+    }
+    const row = chainEl.createDiv({ cls: "ui-tool-row node processing" });
+    row.style.setProperty("--delay", `${stepIdx * 0.4}s`);
+    row.setAttribute("data-tool-name", toolName);
     const icon = getToolIcon(toolName);
-    row.innerHTML = `<span class="ui-tool-row-icon">${icon}</span> <span class="ui-tool-row-name">${escapeHtml(toolName)}</span> <span class="ui-tool-row-params"></span> <span class="ui-tool-status"></span>`;
+    row.innerHTML = `<span class="ui-tool-row-icon">${icon}</span> <span class="ui-tool-row-name">${escapeHtml(toolName)}</span> <span class="ui-tool-row-params"></span> <span class="ui-tool-status"></span><span class="cursor"></span>`;
     currentToolRowRef.el = row;
-  }
-
-  // 更新参数摘要
-  const paramsEl = currentToolRowRef.el.querySelector(".ui-tool-row-params");
-  if (paramsEl) {
-    let summary = "";
-    try {
-      const parsed = JSON.parse(partialInput);
-      summary = summarizeToolInputCompact(toolName, parsed);
-    } catch { summary = ""; }
-    paramsEl.textContent = summary;
   }
 }
 
