@@ -33,7 +33,7 @@ const STYLES: Record<string, string> = {
     'flex-direction: column',
     'padding: var(--space-xs, 4px) 0',
   ].join('; '),
-  containerVisible: 'display: flex',
+  containerVisible: 'flex',
   item: [
     'display: flex',
     'align-items: center',

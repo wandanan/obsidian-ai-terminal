@@ -13,6 +13,7 @@ export interface InputCallbacks {
   onSend: (text: string, mentions: FileMention[]) => void;
   onSlashCommand: (cmd: SlashCommandDef) => void;
   onEscape: () => void;  // Escape pressed with no menu open — used to close capability popups
+  onAbort: () => void;   // Stop button clicked or Escape during processing
 }
 
 // ─── Inline styles (temporary, to be migrated in C11) ───
@@ -124,6 +125,7 @@ export class InputManager {
   private mentions: FileMention[];
   private callbacks: InputCallbacks;
   private abortController: AbortController;
+  private isInStopMode: boolean = false;
 
   constructor(container: HTMLDivElement, app: App, callbacks: InputCallbacks) {
     this.containerEl = container;
@@ -227,8 +229,14 @@ export class InputManager {
       setTimeout(() => this.closeAllMenus(), 150);
     }, opts);
 
-    // Send button click
-    this.sendBtn.addEventListener('click', () => this.send(), opts);
+    // Send button click — in stop mode, abort; otherwise send
+    this.sendBtn.addEventListener('click', () => {
+      if (this.isInStopMode) {
+        this.callbacks.onAbort();
+      } else {
+        this.send();
+      }
+    }, opts);
 
     // Click outside closes menus
     document.addEventListener('click', (e) => {
@@ -248,17 +256,25 @@ export class InputManager {
     this.inputEl.style.height = 'auto';
     this.inputEl.style.height = Math.min(this.inputEl.scrollHeight, 120) + 'px';
 
-    // Detect / trigger
-    if (text.startsWith('/')) {
-      const query = text;  // entire text as query
-      this.atMenu.close();
-      this.slashMenu.open(query);
-      this.updateSendButton();
-      return;
+    // Text before cursor for trigger detection
+    const beforeCursor = text.substring(0, cursorPos);
+
+    // Detect / trigger — at cursor position or start of text
+    const slashIndex = beforeCursor.lastIndexOf('/');
+    if (slashIndex >= 0) {
+      const charBefore = slashIndex > 0 ? text[slashIndex - 1] : ' ';
+      if (charBefore === ' ' || charBefore === '\n' || slashIndex === 0) {
+        const query = beforeCursor.substring(slashIndex + 1);
+        if (!query.includes(' ')) {
+          this.atMenu.close();
+          this.slashMenu.open(query);
+          this.updateSendButton();
+          return;
+        }
+      }
     }
 
     // Detect @ trigger
-    const beforeCursor = text.substring(0, cursorPos);
     const atIndex = beforeCursor.lastIndexOf('@');
     if (atIndex >= 0) {
       const charBefore = atIndex > 0 ? text[atIndex - 1] : ' ';
@@ -306,12 +322,16 @@ export class InputManager {
       return;
     }
 
-    // Menu closed: Enter sends, Escape closes popups, Shift+Enter inserts newline
+    // Menu closed: Enter sends, Escape closes popups or aborts, Shift+Enter inserts newline
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       this.send();
     } else if (e.key === 'Escape') {
-      this.callbacks.onEscape();
+      if (this.isInStopMode) {
+        this.callbacks.onAbort();
+      } else {
+        this.callbacks.onEscape();
+      }
     }
   }
 
@@ -338,10 +358,12 @@ export class InputManager {
 
   /** Set send button to "stop" mode (shows stop icon/text) */
   setStopMode(isStop: boolean): void {
+    this.isInStopMode = isStop;
     if (isStop) {
       this.sendBtn.innerHTML = '⏹';
       this.sendBtn.addClass('stop');
       this.sendBtn.setAttribute('style', S.sendBtn);
+      this.sendBtn.removeClass('disabled');
     } else {
       this.sendBtn.innerHTML = SEND_SVG;
       this.sendBtn.removeClass('stop');
@@ -363,6 +385,11 @@ export class InputManager {
   /** Focus the input textarea */
   focus(): void {
     this.inputEl.focus();
+  }
+
+  /** Update the working directory for @ file references */
+  setCwd(cwd: string): void {
+    this.atMenu.setCwd(cwd);
   }
 
   // ─── Menu management ───
@@ -408,6 +435,8 @@ export class InputManager {
   // ─── Send button state ───
 
   private updateSendButton(): void {
+    // Don't override stop mode styling
+    if (this.isInStopMode) return;
     const hasContent = this.inputEl.value.trim().length > 0 || this.mentions.length > 0;
     if (hasContent) {
       this.sendBtn.setAttribute('style', S.sendBtn);

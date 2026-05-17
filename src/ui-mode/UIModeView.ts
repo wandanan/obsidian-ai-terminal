@@ -34,6 +34,7 @@ import {
   showWaitingIndicator,
   removeWaitingIndicator,
   scrollToBottom,
+  forceScrollToBottom,
   renderApprovalCard,
   createApprovalButtons,
   setCardStatus,
@@ -53,6 +54,9 @@ import { WorkflowsPanel, DEFAULT_WORKFLOWS } from "./capabilities/WorkflowsPanel
 import { MemoryPanel, DEFAULT_MEMORY } from "./capabilities/MemoryPanel";
 import { NoteTypeDetector } from "./context/NoteTypeDetector";
 import { QuickActions } from "./context/QuickActions";
+import { ModelManager } from "./models/ModelManager";
+import type { ModelConfig } from "./models/ModelManager";
+import { ModelPanel, injectModelPanelStyles } from "./models/ModelPanel";
 export const UI_MODE_VIEW_TYPE = "ai-terminal-ui-mode";
 
 // ── Module-level message store (survives view recreation) ──
@@ -73,6 +77,8 @@ interface UIModeOptions {
   onSwitchToTerminal: () => void;
   registry: SessionRegistry;
   permissionMode: 'manual' | 'auto';
+  activeModelName?: string;
+  onActiveModelChange?: (name: string) => void;
 }
 
 interface StreamingState {
@@ -559,6 +565,12 @@ export class UIModeView extends ItemView {
   private memoryPopupEl: HTMLDivElement | null = null;
   private activeCapPopup: 'skills' | 'workflows' | 'memory' | null = null;
 
+  // Model management
+  private modelManager: ModelManager | null = null;
+  private modelPanel: ModelPanel | null = null;
+  private activeModelConfig: ModelConfig | null = null;
+  private modelIndicatorBtn: HTMLButtonElement | null = null;
+
   // Word rotator lists (shared across tabs)
   private _outputWords = [
     "Photosynthesizing…", "Synthesizing…", "Computing…",
@@ -601,8 +613,17 @@ export class UIModeView extends ItemView {
     this.contentEl.empty();
     this.contentEl.addClass("ai-terminal-ui-mode");
 
+    // 2b. Initialize model management
+    const homeDir = process.env.HOME || process.env.USERPROFILE || '';
+    this.modelManager = new ModelManager(homeDir);
+    this.modelPanel = new ModelPanel();
+    injectModelPanelStyles(doc);
+
     // 3. TopBar (existing)
     this.renderTopBar();
+
+    // 3b. Init model panel callbacks (after renderTopBar creates modelIndicatorBtn)
+    this.initModelPanel();
 
     // 4. TabBar (existing)
     this.renderTabBar();
@@ -677,6 +698,11 @@ export class UIModeView extends ItemView {
     this.workflowsPopupEl = null;
     this.memoryPopupEl = null;
     this.activeCapPopup = null;
+    this.modelManager = null;
+    this.modelPanel?.close();
+    this.modelPanel = null;
+    this.activeModelConfig = null;
+    this.modelIndicatorBtn = null;
   }
 
   // ─── Tab Bar Rendering ───
@@ -707,8 +733,13 @@ export class UIModeView extends ItemView {
     const terminalBtn = switcher.createEl("button", { text: "终端", cls: "mode-btn" });
     terminalBtn.addEventListener("click", () => this.switchToTerminal());
 
-    // Actions: History | Commands | workspace | theme | settings
+    // Actions: Model | History | Commands | workspace | theme | settings
     const actions = topBar.createDiv({ cls: "top-bar-actions" });
+
+    // Model indicator button
+    this.modelIndicatorBtn = actions.createEl("button", { cls: "model-indicator-btn" });
+    this.updateModelIndicator();
+    this.modelIndicatorBtn.addEventListener("click", () => this.toggleModelPanel());
 
     // History button
     const historyBtn = actions.createEl("button", { cls: "icon-btn" });
@@ -879,11 +910,21 @@ export class UIModeView extends ItemView {
         }
       },
       onSlashCommand: (cmd) => {
-        // Slash command selected — input already updated by InputManager
+        // Auto-send system slash commands (e.g. /model, /help, /cost, /clear, /compact)
+        // so users don't need to know the exact syntax
+        if (cmd.category === 'system') {
+          const activeTab = this.getActiveTab();
+          if (activeTab && !activeTab.isProcessing) {
+            this.sendMessage();
+          }
+        }
       },
       onEscape: () => {
         // Close capability popup if open
         if (this.activeCapPopup) this.toggleCapPopup(this.activeCapPopup);
+      },
+      onAbort: () => {
+        this.abortCurrentTab();
       },
     });
 
@@ -893,6 +934,12 @@ export class UIModeView extends ItemView {
     for (const tab of this.tabs) {
       tab.inputEl = sharedInput;
       tab.sendBtn = sharedSend;
+    }
+
+    // Set initial working directory for @ file references
+    const activeTab = this.getActiveTab();
+    if (activeTab) {
+      this.inputManager.setCwd(activeTab.cwd);
     }
 
     // Click outside closes capability popups
@@ -973,15 +1020,91 @@ export class UIModeView extends ItemView {
       })
     );
 
-    // Document-level Escape handler for closing capability popups
+    // Document-level Escape handler for closing capability popups or aborting
     // (InputManager only catches Escape when textarea is focused)
     this.registerDomEvent(document, 'keydown', (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && this.activeCapPopup) {
-        e.preventDefault();
-        this.toggleCapPopup(this.activeCapPopup);
-        this.inputManager?.focus();
+      if (e.key === 'Escape') {
+        const activeTab = this.getActiveTab();
+        if (activeTab?.isProcessing) {
+          e.preventDefault();
+          this.abortCurrentTab();
+        } else if (this.activeCapPopup) {
+          e.preventDefault();
+          this.toggleCapPopup(this.activeCapPopup);
+          this.inputManager?.focus();
+        } else if (this.modelPanel?.isOpen) {
+          e.preventDefault();
+          this.modelPanel.close();
+        }
       }
     });
+  }
+
+  // ─── Model Management ───
+
+  private initModelPanel(): void {
+    if (!this.modelManager || !this.modelPanel) return;
+
+    // Load active model from settings
+    const activeName = this.options.activeModelName || '';
+    if (activeName) {
+      const config = this.modelManager.getModel(activeName);
+      if (config) {
+        this.activeModelConfig = config;
+        this.modelPanel.setActiveModel(activeName);
+      }
+    }
+
+    // Model switch callback
+    this.modelPanel.onModelSwitch((config) => {
+      console.log(`[ui-mode] onModelSwitch: name=${config.name}, model=${config.ANTHROPIC_MODEL}, url=${config.ANTHROPIC_BASE_URL}, token=${(config.ANTHROPIC_AUTH_TOKEN || '').substring(0, 8)}...`);
+      this.activeModelConfig = config;
+      this.modelPanel?.setActiveModel(config.name);
+      this.updateModelIndicator();
+      this.options.onActiveModelChange?.(config.name);
+
+      // 实时更新当前活跃 SDK 会话的模型配置
+      const activeTab = this.getActiveTab();
+      if (activeTab) {
+        console.log(`[ui-mode] → updating active tab client (tab=${activeTab.id})`);
+        activeTab.client.updateModelConfig(config);
+        addSystemMessage(activeTab.messagesEl, `模型已切换至: ${config.name} (${config.ANTHROPIC_MODEL})`);
+        scrollToBottom(activeTab.messagesEl);
+      } else {
+        console.log("[ui-mode] → no active tab to update");
+      }
+    });
+
+    // Model save callback
+    this.modelPanel.onModelSave((config) => {
+      this.modelManager?.saveModel(config);
+    });
+
+    // Model delete callback
+    this.modelPanel.onModelDelete((name) => {
+      this.modelManager?.deleteModel(name);
+      if (this.activeModelConfig?.name === name) {
+        this.activeModelConfig = null;
+        this.modelPanel?.setActiveModel('');
+        this.updateModelIndicator();
+        this.options.onActiveModelChange?.('');
+      }
+    });
+  }
+
+  private updateModelIndicator(): void {
+    if (!this.modelIndicatorBtn) return;
+    const name = this.activeModelConfig?.name;
+    this.modelIndicatorBtn.textContent = name || '默认模型';
+    this.modelIndicatorBtn.title = name
+      ? `${name}: ${this.activeModelConfig?.ANTHROPIC_MODEL || ''}`
+      : '点击选择模型';
+  }
+
+  private toggleModelPanel(): void {
+    if (!this.modelManager || !this.modelPanel) return;
+    const models = this.modelManager.listModels();
+    this.modelPanel.toggle(this.contentEl, models);
   }
 
   // ─── Send helper for InputManager integration (C11) ───
@@ -1098,7 +1221,7 @@ export class UIModeView extends ItemView {
 
     // Create callbacks and register with SessionRegistry
     const callbacks = this.createTabCallbacks(id);
-    const entry = this.registry.createUI(id, cwd, this.options.pluginDir, callbacks, this.options.permissionMode);
+    const entry = this.registry.createUI(id, cwd, this.options.pluginDir, callbacks, this.options.permissionMode, this.activeModelConfig ?? undefined);
 
     // Build DOM
     const tab = this.buildTab(id, cwd, entry.client);
@@ -1186,10 +1309,11 @@ export class UIModeView extends ItemView {
     tab.tabBtnEl.removeClass("ui-mode-tab-btn-notify");
     this.inputManager?.focus();
 
-    // Update cwd button tooltip to reflect active tab's working directory
+    // Update cwd button tooltip and @ file scope to reflect active tab's working directory
     if (this.cwdBtnEl) {
       this.cwdBtnEl.title = tab.cwd;
     }
+    this.inputManager?.setCwd(tab.cwd);
   }
 
   closeUITab(id: string): void {
@@ -1251,7 +1375,7 @@ export class UIModeView extends ItemView {
 
     // Create new SDK session with new cwd
     const callbacks = this.createTabCallbacks(id);
-    const entry = this.registry.createUI(id, newCwd, this.options.pluginDir, callbacks, this.options.permissionMode);
+    const entry = this.registry.createUI(id, newCwd, this.options.pluginDir, callbacks, this.options.permissionMode, this.activeModelConfig ?? undefined);
 
     // Build new DOM
     const newTab = this.buildTab(id, newCwd, entry.client);
@@ -1390,7 +1514,8 @@ export class UIModeView extends ItemView {
     const word = list[tab.wordIndex % list.length];
     const tokensStr =
       tab.currentOutputTokens > 0 ? ` · ↓ ${tab.currentOutputTokens} tokens` : "";
-    tab.statusBarEl.innerHTML = `<span class="ui-stream-status-spinner">${svgLoader()}</span> <span class="ui-stream-status-word">${word}</span> <span class="ui-stream-status-meta">(${elapsed}s${tokensStr})</span>`;
+    const turnStr = tab.turnCount > 0 ? ` · #${tab.turnCount + 1}` : "";
+    tab.statusBarEl.innerHTML = `<span class="ui-stream-status-spinner">${svgLoader()}</span> <span class="ui-stream-status-word">${word}</span> <span class="ui-stream-status-meta">(${elapsed}s${tokensStr}${turnStr})</span>`;
   }
 
   private clearStatusTracking(tab: UITab): void {
@@ -1959,10 +2084,64 @@ export class UIModeView extends ItemView {
       body.createDiv({ cls: "ui-mode-history-item-preview", text: session.firstPrompt });
     }
 
+    // Delete button
+    const deleteBtn = item.createEl("button", { cls: "ui-mode-history-item-delete", text: "🗑" });
+    deleteBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.deleteSessionFromHistory(session, item);
+    });
+
     // Click to resume
     item.addEventListener("click", () => {
       this.resumeFromHistory(session);
     });
+  }
+
+  private deleteSessionFromHistory(session: SDKSessionInfo, itemEl: HTMLElement): void {
+    try {
+      const fs = require("fs");
+      const path = require("path");
+
+      // Encode cwd to project dir name (same logic as SDK)
+      const cwd = session.cwd || this.options.cwd;
+      const projectDir = cwd.replace(/[^a-zA-Z0-9]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
+
+      // Find the project directory in ~/.claude/projects/
+      const homeDir = process.env.HOME || process.env.USERPROFILE || "";
+      const claudeProjectsDir = path.join(homeDir, ".claude", "projects");
+
+      // Search for matching project dir (SDK encodes path separators as dashes)
+      const encodedCwd = cwd.replace(/[\\/]/g, "-").replace(/^-|-$/g, "");
+      let projectPath = "";
+
+      if (fs.existsSync(claudeProjectsDir)) {
+        const entries = fs.readdirSync(claudeProjectsDir);
+        // Find the entry that matches the cwd encoding
+        for (const entry of entries) {
+          const entryPath = path.join(claudeProjectsDir, entry);
+          if (!fs.statSync(entryPath).isDirectory()) continue;
+          // Check if any JSONL file in this dir matches our sessionId
+          const sessionFile = path.join(entryPath, `${session.sessionId}.jsonl`);
+          if (fs.existsSync(sessionFile)) {
+            projectPath = entryPath;
+            break;
+          }
+        }
+      }
+
+      if (projectPath) {
+        const sessionFile = path.join(projectPath, `${session.sessionId}.jsonl`);
+        const sessionDir = path.join(projectPath, session.sessionId);
+
+        if (fs.existsSync(sessionFile)) fs.unlinkSync(sessionFile);
+        if (fs.existsSync(sessionDir)) fs.rmSync(sessionDir, { recursive: true, force: true });
+      }
+
+      // Remove from UI
+      itemEl.remove();
+    } catch (err) {
+      console.error("[ui-mode] Failed to delete session:", err);
+    }
   }
 
   private formatRelativeTime(timestamp: number): string {

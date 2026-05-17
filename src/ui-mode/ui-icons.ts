@@ -81,3 +81,13 @@ export function svgTerminal(): string {
 export function svgSend(): string {
   return _svg('<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>');
 }
+
+/** 复制 */
+export function svgCopy(): string {
+  return _svg('<rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>');
+}
+
+/** 复制成功 — 勾 */
+export function svgCopied(): string {
+  return _svg('<polyline points="20 6 9 17 4 12"/>');
+}

@@ -87,7 +87,7 @@ export function renderApprovalCard(parent: HTMLElement, tool: DeniedToolCall, ca
 
 // Re-import for local use within this module
 import { svgLock } from "./ui-icons";
-import { svgLoader, svgCheckCircle, svgXCircle, svgRefreshCw } from "./ui-icons";
+import { svgLoader, svgCheckCircle, svgXCircle, svgRefreshCw, svgCopy, svgCopied } from "./ui-icons";
 
 // ─── Message components ───
 
@@ -95,12 +95,12 @@ export function addUserMessage(messagesContainer: HTMLElement, text: string): vo
   removeWaitingIndicator(messagesContainer);
   const el = messagesContainer.createDiv({ cls: "ui-user-msg" });
   el.createDiv({ cls: "ui-user-bubble", text });
-  scrollToBottom(messagesContainer);
+  forceScrollToBottom(messagesContainer);
 }
 
 export function addSystemMessage(messagesContainer: HTMLElement, text: string): void {
   messagesContainer.createDiv({ cls: "ui-system-msg", text });
-  scrollToBottom(messagesContainer);
+  forceScrollToBottom(messagesContainer);
 }
 
 export function startAITurn(messagesContainer: HTMLElement, toolName: string): HTMLElement {
@@ -109,7 +109,7 @@ export function startAITurn(messagesContainer: HTMLElement, toolName: string): H
   label.textContent = toolName;
   // 等待动画点
   const dots = label.createSpan({ cls: "ui-ai-turn-dots" });
-  scrollToBottom(messagesContainer);
+  forceScrollToBottom(messagesContainer);
   return turn;
 }
 
@@ -190,6 +190,47 @@ export function finalizeAITurn(turnEl: HTMLElement | null): void {
   if (turnEl) {
     turnEl.querySelectorAll(".ui-ai-turn-dots").forEach(el => el.remove());
     turnEl.removeClass("ui-ai-turn-active");
+
+    // 添加"复制全部"按钮（如果还没有）
+    if (!turnEl.querySelector(".ui-turn-copy-btn")) {
+      const copyBtn = turnEl.createEl("button", { cls: "ui-turn-copy-btn" });
+      copyBtn.innerHTML = svgCopy();
+      copyBtn.title = "复制全部回复";
+      copyBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        // 收集回合内所有文本（思考 + 工具调用 + 正文）
+        const parts: string[] = [];
+        turnEl.querySelectorAll(".ui-comp-thinking-body, .ui-comp-content, .ui-tool-row").forEach((el) => {
+          const text = (el as HTMLElement).textContent?.trim();
+          if (text) parts.push(text);
+        });
+        const fullText = parts.join("\n\n");
+        navigator.clipboard.writeText(fullText).then(() => {
+          copyBtn.innerHTML = svgCopied();
+          copyBtn.addClass("copied");
+          setTimeout(() => {
+            copyBtn.innerHTML = svgCopy();
+            copyBtn.removeClass("copied");
+          }, 1500);
+        }).catch(() => {
+          // fallback for insecure contexts
+          const ta = document.createElement("textarea");
+          ta.value = fullText;
+          ta.style.position = "fixed";
+          ta.style.left = "-9999px";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          document.body.removeChild(ta);
+          copyBtn.innerHTML = svgCopied();
+          copyBtn.addClass("copied");
+          setTimeout(() => {
+            copyBtn.innerHTML = svgCopy();
+            copyBtn.removeClass("copied");
+          }, 1500);
+        });
+      });
+    }
   }
 }
 
@@ -201,7 +242,7 @@ export function showWaitingIndicator(messagesContainer: HTMLElement): void {
   el.createSpan({ cls: "ui-waiting-dot" });
   el.createSpan({ cls: "ui-waiting-dot" });
   el.createSpan({ cls: "ui-waiting-dot" });
-  scrollToBottom(messagesContainer);
+  forceScrollToBottom(messagesContainer);
 }
 
 export function removeWaitingIndicator(messagesContainer: HTMLElement): void {
@@ -209,9 +250,41 @@ export function removeWaitingIndicator(messagesContainer: HTMLElement): void {
 }
 
 const pendingScrolls = new WeakSet<HTMLElement>();
+const autoScrollEnabled = new WeakMap<HTMLElement, boolean>();
+const scrollListenersBound = new WeakSet<HTMLElement>();
+const SCROLL_THRESHOLD = 80; // px from bottom to consider "at bottom"
+
+/** Bind a scroll listener so we know when the user has scrolled up */
+function ensureScrollListener(messagesContainer: HTMLElement): void {
+  if (scrollListenersBound.has(messagesContainer)) return;
+  scrollListenersBound.add(messagesContainer);
+  autoScrollEnabled.set(messagesContainer, true);
+  messagesContainer.addEventListener('scroll', () => {
+    const el = messagesContainer;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < SCROLL_THRESHOLD;
+    autoScrollEnabled.set(el, atBottom);
+  }, { passive: true });
+}
 
 export function scrollToBottom(messagesContainer: HTMLElement): void {
   if (!messagesContainer.isConnected) return;
+  ensureScrollListener(messagesContainer);
+  // Don't auto-scroll if user has scrolled up
+  if (autoScrollEnabled.get(messagesContainer) === false) return;
+  if (pendingScrolls.has(messagesContainer)) return;
+  pendingScrolls.add(messagesContainer);
+  requestAnimationFrame(() => {
+    pendingScrolls.delete(messagesContainer);
+    if (!messagesContainer.isConnected) return;
+    messagesContainer.scrollTop = messagesContainer.scrollHeight;
+  });
+}
+
+/** Force-scroll to bottom (e.g. on user message send) — ignores scroll position */
+export function forceScrollToBottom(messagesContainer: HTMLElement): void {
+  if (!messagesContainer.isConnected) return;
+  ensureScrollListener(messagesContainer);
+  autoScrollEnabled.set(messagesContainer, true);
   if (pendingScrolls.has(messagesContainer)) return;
   pendingScrolls.add(messagesContainer);
   requestAnimationFrame(() => {
@@ -236,4 +309,4 @@ export function renderToolCard(toolName: string, input: Record<string, unknown>,
 
 // ─── Re-export icons for convenience ───
 
-export { svgLoader, svgCheckCircle, svgXCircle, svgRefreshCw } from "./ui-icons";
+export { svgLoader, svgCheckCircle, svgXCircle, svgRefreshCw, svgCopy, svgCopied } from "./ui-icons";

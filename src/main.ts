@@ -42,7 +42,17 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
     // Register Terminal View (existing)
     this.registerView(
       TERMINAL_VIEW_TYPE,
-      (leaf) => new TerminalView(leaf, this.pluginDir, this.initialCwd, SessionRegistry.getInstance())
+      (leaf) => new TerminalView(
+        leaf,
+        this.pluginDir,
+        this.initialCwd,
+        SessionRegistry.getInstance(),
+        this.settings.activeModelName,
+        async (name: string) => {
+          this.settings.activeModelName = name;
+          await this.saveSettings();
+        }
+      )
     );
 
     // Register UI Mode View (new)
@@ -124,6 +134,11 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
       onSwitchToTerminal: () => this.switchToTerminalView(),
       registry: SessionRegistry.getInstance(),
       permissionMode: this.settings.permissionMode,
+      activeModelName: this.settings.activeModelName,
+      onActiveModelChange: async (name: string) => {
+        this.settings.activeModelName = name;
+        await this.saveSettings();
+      },
     });
   }
 

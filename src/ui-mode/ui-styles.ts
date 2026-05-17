@@ -252,6 +252,7 @@ const CSS_CONTENT = `
 
 /* ─── AI Turn ─── */
 .ui-ai-turn {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--space-sm);
@@ -287,6 +288,42 @@ const CSS_CONTENT = `
 
 .ui-ai-turn-dots span:nth-child(2) { animation-delay: 0.2s; }
 .ui-ai-turn-dots span:nth-child(3) { animation-delay: 0.4s; }
+
+/* 复制全部按钮 */
+.ui-turn-copy-btn {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  opacity: 0;
+  transition: opacity 0.15s ease, color 0.15s ease;
+  padding: 0;
+}
+.ui-ai-turn:hover .ui-turn-copy-btn {
+  opacity: 1;
+}
+.ui-turn-copy-btn:hover {
+  color: var(--color-text);
+  background: var(--color-surface-hover);
+}
+.ui-turn-copy-btn.copied {
+  color: var(--color-success);
+  opacity: 1;
+}
+.ui-turn-copy-btn svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
 
 /* ─── Component Base ─── */
 .ui-comp {

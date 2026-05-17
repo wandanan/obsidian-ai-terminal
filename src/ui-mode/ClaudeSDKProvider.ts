@@ -27,6 +27,7 @@ import type {
   DeniedToolCall,
   ClaudeStreamCallbacks,
 } from "./claude-types";
+import type { ModelConfig } from "./models/ModelManager";
 
 export class ClaudeSDKProvider {
   private queryHandle: Query | null = null;
@@ -36,6 +37,7 @@ export class ClaudeSDKProvider {
   private _pluginDir: string;
   private _sessionId: string | null = null;
   private _permissionMode: 'manual' | 'auto';
+  private _modelConfig?: ModelConfig;
 
   // AsyncIterable 消息队列 — SDK 原生多轮模式
   private _messageQueue: SDKUserMessage[] = [];
@@ -57,14 +59,31 @@ export class ClaudeSDKProvider {
     env.LANG = env.LANG || "en_US.UTF-8";
     env.LC_ALL = env.LC_ALL || "en_US.UTF-8";
     env.LC_CTYPE = env.LC_CTYPE || "en_US.UTF-8";
+
+    // 注入模型配置的环境变量
+    if (this._modelConfig) {
+      env.ANTHROPIC_AUTH_TOKEN = this._modelConfig.ANTHROPIC_AUTH_TOKEN;
+      env.ANTHROPIC_BASE_URL = this._modelConfig.ANTHROPIC_BASE_URL;
+      env.ANTHROPIC_MODEL = this._modelConfig.ANTHROPIC_MODEL;
+      if (this._modelConfig.ANTHROPIC_DEFAULT_OPUS_MODEL) env.ANTHROPIC_DEFAULT_OPUS_MODEL = this._modelConfig.ANTHROPIC_DEFAULT_OPUS_MODEL;
+      if (this._modelConfig.ANTHROPIC_DEFAULT_SONNET_MODEL) env.ANTHROPIC_DEFAULT_SONNET_MODEL = this._modelConfig.ANTHROPIC_DEFAULT_SONNET_MODEL;
+      if (this._modelConfig.ANTHROPIC_DEFAULT_HAIKU_MODEL) env.ANTHROPIC_DEFAULT_HAIKU_MODEL = this._modelConfig.ANTHROPIC_DEFAULT_HAIKU_MODEL;
+      if (this._modelConfig.CLAUDE_CODE_SUBAGENT_MODEL) env.CLAUDE_CODE_SUBAGENT_MODEL = this._modelConfig.CLAUDE_CODE_SUBAGENT_MODEL;
+      if (this._modelConfig.CLAUDE_CODE_EFFORT_LEVEL) env.CLAUDE_CODE_EFFORT_LEVEL = this._modelConfig.CLAUDE_CODE_EFFORT_LEVEL;
+      if (this._modelConfig.CLAUDE_CODE_AUTO_COMPACT_WINDOW) env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = this._modelConfig.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
+      if (this._modelConfig.SUBAGENT_AUTH_TOKEN) env.SUBAGENT_AUTH_TOKEN = this._modelConfig.SUBAGENT_AUTH_TOKEN;
+      if (this._modelConfig.SUBAGENT_BASE_URL) env.SUBAGENT_BASE_URL = this._modelConfig.SUBAGENT_BASE_URL;
+    }
+
     return env;
   }
 
-  constructor(cwd: string, pluginDir: string, callbacks: ClaudeStreamCallbacks, permissionMode: 'manual' | 'auto' = 'auto') {
+  constructor(cwd: string, pluginDir: string, callbacks: ClaudeStreamCallbacks, permissionMode: 'manual' | 'auto' = 'auto', modelConfig?: ModelConfig) {
     this._cwd = cwd;
     this._pluginDir = pluginDir;
     this.callbacks = callbacks;
     this._permissionMode = permissionMode;
+    this._modelConfig = modelConfig;
   }
 
   get cwd(): string {
@@ -77,6 +96,29 @@ export class ClaudeSDKProvider {
 
   get running(): boolean {
     return this.isRunning;
+  }
+
+  get modelConfig(): ModelConfig | undefined {
+    return this._modelConfig;
+  }
+
+  /** 运行时更新模型配置。kill 当前查询后通过 resume 保留上下文。 */
+  updateModelConfig(config: ModelConfig): void {
+    const oldModel = this._modelConfig?.ANTHROPIC_MODEL || '(none)';
+    const oldUrl = this._modelConfig?.ANTHROPIC_BASE_URL || '(none)';
+    const modelChanged = oldModel !== config.ANTHROPIC_MODEL
+      || oldUrl !== config.ANTHROPIC_BASE_URL;
+    console.log(`[sdk-provider] updateModelConfig: ${oldModel} → ${config.ANTHROPIC_MODEL}, changed=${modelChanged}, isRunning=${this.isRunning}, sessionId=${this._sessionId}`);
+    this._modelConfig = config;
+    if (this.isRunning) {
+      console.log("[sdk-provider] killing running query for model switch");
+      this.kill();
+    }
+    // 保留 _sessionId：kill 后下次 start() resume 同一会话，
+    // 新 options.env/model 会生效（与旧 AsyncIterable 不同，新 query 重新创建）
+    if (modelChanged) {
+      console.log(`[sdk-provider] model changed, will resume session ${this._sessionId} with new model on next message`);
+    }
   }
 
   // ─── Public API ───
@@ -97,6 +139,9 @@ export class ClaudeSDKProvider {
 
     console.log("[sdk-provider] starting query, cwd:", this._cwd,
       resumeSessionId ? `resume: ${resumeSessionId}` : "fresh");
+    console.log("[sdk-provider] model =", this._modelConfig?.ANTHROPIC_MODEL || "(none)");
+    console.log("[sdk-provider] baseUrl =", this._modelConfig?.ANTHROPIC_BASE_URL || "(none)");
+    console.log("[sdk-provider] token prefix =", (this._modelConfig?.ANTHROPIC_AUTH_TOKEN || "").substring(0, 8) + "...");
 
     const executablePath = this.findNativeBinary();
     if (executablePath) {
@@ -109,6 +154,9 @@ export class ClaudeSDKProvider {
       persistSession: true,
       env: this.buildEnv(),
     };
+    if (this._modelConfig?.ANTHROPIC_MODEL) {
+      options.model = this._modelConfig.ANTHROPIC_MODEL;
+    }
     if (resumeSessionId) {
       options.resume = resumeSessionId;
     }
@@ -129,6 +177,14 @@ export class ClaudeSDKProvider {
         yield {
           type: "user",
           message: { role: "user", content: initialPrompt },
+          parent_tool_use_id: null,
+        } as SDKUserMessage;
+      } else if (resumeSessionId) {
+        // Resume needs at least one prompt to unblock the SDK query loop.
+        // Yield an empty continuation message so the SDK loads session history.
+        yield {
+          type: "user",
+          message: { role: "user", content: "" },
           parent_tool_use_id: null,
         } as SDKUserMessage;
       }
@@ -171,14 +227,16 @@ export class ClaudeSDKProvider {
    * query 已终止时用 resume 重启保留上下文。
    */
   sendMessage(content: string): void {
+    console.log(`[sdk-provider] sendMessage: isRunning=${this.isRunning}, hasQueryHandle=${!!this.queryHandle}, sessionId=${this._sessionId}`);
     if (!this.queryHandle || !this.isRunning) {
       // 已终止或未启动 → 传 _sessionId 保留会话历史
+      console.log(`[sdk-provider] → calling start() (resume=${this._sessionId || 'fresh'})`);
       this.start(content, this._sessionId || undefined);
       return;
     }
 
     // 活跃会话 → 推入消息队列
-    console.log("[sdk-provider] queueing message:", content.substring(0, 50));
+    console.log("[sdk-provider] → queueing message:", content.substring(0, 50));
     const userMsg: SDKUserMessage = {
       type: "user",
       message: { role: "user", content },

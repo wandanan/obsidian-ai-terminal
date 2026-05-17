@@ -9,6 +9,7 @@ import { createTerminalInstance, fitAndResize } from "./terminal-xterm";
 import { attachClipboardHandlers } from "./terminal-clipboard";
 import { UI_MODE_VIEW_TYPE } from "../ui-mode/UIModeView";
 import { SessionRegistry, TerminalSessionEntry } from "../core/session-registry";
+import { ModelManager, type ModelConfig } from "../ui-mode/models/ModelManager";
 
 export const TERMINAL_VIEW_TYPE = "obsidian-ai-terminal";
 
@@ -39,11 +40,35 @@ export class TerminalView extends ItemView {
   private initialCwd = "";
   private registry: SessionRegistry;
 
-  constructor(leaf: WorkspaceLeaf, pluginDir: string, initialCwd: string, registry: SessionRegistry) {
+  // Model management
+  private modelManager: ModelManager;
+  private activeModelConfig: ModelConfig | null = null;
+  private modelSelectorEl: HTMLSelectElement | null = null;
+  private onActiveModelChange: (name: string) => void;
+
+  constructor(
+    leaf: WorkspaceLeaf,
+    pluginDir: string,
+    initialCwd: string,
+    registry: SessionRegistry,
+    activeModelName: string,
+    onActiveModelChange: (name: string) => void
+  ) {
     super(leaf);
     this.pluginDir = pluginDir;
     this.initialCwd = initialCwd;
     this.registry = registry;
+    this.onActiveModelChange = onActiveModelChange;
+
+    const homeDir = process.env.HOME || process.env.USERPROFILE || '';
+    this.modelManager = new ModelManager(homeDir);
+
+    if (activeModelName) {
+      const config = this.modelManager.getModel(activeModelName);
+      if (config) {
+        this.activeModelConfig = config;
+      }
+    }
   }
 
   getViewType(): string {
@@ -111,6 +136,9 @@ export class TerminalView extends ItemView {
     modeSwitchBtn.addEventListener("click", () => {
       this.switchToUIMode();
     });
+
+    // Model selector in tab bar (right-aligned before cwd button)
+    this.renderModelSelector();
 
     this.warningEl = this.contentEl.createDiv({ cls: "ai-terminal-warning" });
     this.surfaceEl = this.contentEl.createDiv({ cls: "ai-terminal-surface" });
@@ -369,7 +397,7 @@ export class TerminalView extends ItemView {
       containerEl.style.display = "none";
 
       const { xterm, fitAddon, cols, rows } = createTerminalInstance(containerEl);
-      const entry = this.registry.createTerminal(id, tabCwd, this.pluginDir, cols, rows);
+      const entry = this.registry.createTerminal(id, tabCwd, this.pluginDir, cols, rows, this.activeModelConfig ?? undefined);
       const session = entry.session;
 
       const disposables: { dispose(): void }[] = [];
@@ -568,7 +596,7 @@ export class TerminalView extends ItemView {
     const { xterm, fitAddon, cols, rows } = createTerminalInstance(tab.containerEl);
 
     // Create new session via registry
-    const entry = this.registry.createTerminal(tab.id, tab.cwd, this.pluginDir, cols, rows);
+    const entry = this.registry.createTerminal(tab.id, tab.cwd, this.pluginDir, cols, rows, this.activeModelConfig ?? undefined);
     const session = entry.session;
 
     tab.xterm = xterm;
@@ -616,5 +644,80 @@ export class TerminalView extends ItemView {
       type: UI_MODE_VIEW_TYPE,
       active: true,
     });
+  }
+
+  // ─── Model Selector ───
+
+  private renderModelSelector(): void {
+    if (!this.tabBarEl) return;
+
+    this.modelSelectorEl = this.tabBarEl.createEl("select", {
+      cls: "ai-terminal-model-select",
+    });
+    this.modelSelectorEl.style.cssText = `
+      padding: 2px 8px;
+      font-size: 12px;
+      border-radius: 4px;
+      background: var(--background-secondary);
+      color: var(--text-normal);
+      border: 1px solid var(--background-modifier-border);
+      cursor: pointer;
+      max-width: 140px;
+    `;
+
+    this.refreshModelSelector();
+    this.modelSelectorEl.addEventListener("change", () => {
+      this.onModelSelectorChange();
+    });
+  }
+
+  private refreshModelSelector(): void {
+    if (!this.modelSelectorEl) return;
+
+    // Clear existing options
+    this.modelSelectorEl.empty();
+
+    // Default option
+    const defaultOpt = this.modelSelectorEl.createEl("option");
+    defaultOpt.value = "";
+    defaultOpt.textContent = "默认模型";
+
+    const models = this.modelManager.listModels();
+    for (const model of models) {
+      const opt = this.modelSelectorEl.createEl("option");
+      opt.value = model.name;
+      opt.textContent = model.name;
+      if (model.name === this.activeModelConfig?.name) {
+        opt.selected = true;
+      }
+    }
+
+    // If no active model is set, select the default
+    if (!this.activeModelConfig) {
+      defaultOpt.selected = true;
+    }
+  }
+
+  private onModelSelectorChange(): void {
+    if (!this.modelSelectorEl) return;
+
+    const selectedName = this.modelSelectorEl.value;
+    if (!selectedName) {
+      // User selected "默认模型" — clear model config
+      this.activeModelConfig = null;
+      this.onActiveModelChange("");
+    } else {
+      const config = this.modelManager.getModel(selectedName);
+      if (config) {
+        this.activeModelConfig = config;
+        this.onActiveModelChange(selectedName);
+      }
+    }
+
+    // Restart the active tab with new model config
+    const activeTab = this.getActiveTab();
+    if (activeTab) {
+      this.restartTab(activeTab);
+    }
   }
 }

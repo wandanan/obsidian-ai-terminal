@@ -24,6 +24,8 @@ export class AtFileMenu {
   private selectCallback: ((file: FileItem) => void) | null = null;
   private app: App;
 
+  private cwd: string = "";
+
   constructor(parentEl: HTMLElement, app: App) {
     this.app = app;
 
@@ -33,8 +35,12 @@ export class AtFileMenu {
 
     // Scrollable list inside the container
     this.menuEl = this.containerEl.createDiv({ cls: "input-menu-list" });
+  }
 
-    // Load and cache file list
+  /** Set the current working directory for file scope */
+  setCwd(cwd: string): void {
+    if (this.cwd === cwd) return;
+    this.cwd = cwd;
     this.loadFiles();
   }
 
@@ -42,14 +48,35 @@ export class AtFileMenu {
 
   private loadFiles(): void {
     const files = this.app.vault.getFiles();
+    // Convert absolute filesystem cwd to vault-relative path
+    let cwdPrefix = "";
+    if (this.cwd) {
+      const adapter = this.app.vault.adapter;
+      const vaultRoot = (adapter as any).getBasePath?.() || "";
+      if (vaultRoot && this.cwd.startsWith(vaultRoot)) {
+        cwdPrefix = this.cwd.substring(vaultRoot.length).replace(/\\/g, "/").replace(/^\/+/, "");
+        if (cwdPrefix && !cwdPrefix.endsWith("/")) cwdPrefix += "/";
+      }
+    }
+
     this.allFiles = files
-      .filter((f: TFile) => !f.path.startsWith(".obsidian"))
+      .filter((f: TFile) => {
+        if (f.extension !== "md") return false;
+        if (f.path.startsWith(".obsidian")) return false;
+        // If cwd is set, only show files under that directory
+        if (cwdPrefix && !f.path.startsWith(cwdPrefix)) return false;
+        return true;
+      })
       .map((f: TFile) => {
         const parentPath = f.parent?.path || "";
+        // Show path relative to cwd
+        const displayPath = cwdPrefix && parentPath.startsWith(cwdPrefix.replace(/\/$/, ""))
+          ? parentPath.substring(cwdPrefix.length) || "/"
+          : parentPath || "";
         return {
           path: f.path,
           name: f.name,
-          directory: parentPath ? (parentPath.endsWith("/") ? parentPath : parentPath + "/") : "",
+          directory: displayPath ? (displayPath.endsWith("/") ? displayPath : displayPath + "/") : "",
         };
       })
       .sort((a, b) => a.name.localeCompare(b.name));

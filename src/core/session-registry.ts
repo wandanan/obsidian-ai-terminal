@@ -1,6 +1,10 @@
+import * as fs from "fs";
+import * as path from "path";
+import * as os from "os";
 import { TerminalSession } from "../terminal/terminal-session";
 import { ClaudeSDKProvider } from "../ui-mode/ClaudeSDKProvider";
 import type { ClaudeStreamCallbacks } from "../ui-mode/claude-types";
+import { ModelManager, type ModelConfig } from "../ui-mode/models/ModelManager";
 import type { TerminalSpawnConfig } from "./types";
 
 // ── Public Types ──
@@ -66,7 +70,8 @@ export class SessionRegistry {
     cwd: string,
     pluginDir: string,
     cols: number,
-    rows: number
+    rows: number,
+    modelConfig?: ModelConfig
   ): TerminalSessionEntry {
     this.evictIfNeeded("terminal");
 
@@ -77,10 +82,47 @@ export class SessionRegistry {
       LC_CTYPE: "en_US.UTF-8",
       ...process.env as Record<string, string | undefined>,
     };
+
+    // cc_start 方式：合并 settings + 注入 env vars + shell wrapper
+    let psCommand = "chcp 65001 > $null; $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new()";
+    let bashArgs = ["--login"];
+
+    if (modelConfig) {
+      const homeDir = process.env.HOME || process.env.USERPROFILE || '';
+      const modelManager = new ModelManager(homeDir);
+
+      // 1. 注入模型配置的环境变量（env var 优先级最高）
+      const modelEnv = modelManager.getModelEnvVars(modelConfig);
+      for (const [key, value] of Object.entries(modelEnv)) {
+        if (value !== undefined && value !== '') {
+          env[key] = value;
+        }
+      }
+
+      // 2. 创建合并 settings 临时文件（cc_start create_merged_settings）
+      const merged = modelManager.createMergedSettings(modelConfig);
+      if (merged) {
+        // 3. Shell wrapper：claude 命令自动使用合并的 settings
+        if (isWin) {
+          psCommand += "; " + merged.psClaudeWrapper;
+        } else {
+          // Bash: 写临时 rcfile，先 source 系统 bashrc 再注入 wrapper
+          const rcFile = path.join(os.tmpdir(), `cc-bashrc-${id}`);
+          const rcContent = [
+            `[ -f ~/.bashrc ] && . ~/.bashrc`,
+            `[ -f /etc/bash.bashrc ] && . /etc/bash.bashrc`,
+            merged.bashClaudeWrapper,
+            `echo "[AI Terminal] 已激活模型: ${modelConfig.name} (${modelConfig.ANTHROPIC_MODEL})"`,
+          ].join("\n");
+          fs.writeFileSync(rcFile, rcContent, "utf-8");
+          bashArgs = ["--rcfile", rcFile, "-i"];
+        }
+      }
+    }
+
     const shellArgs = isWin
-      ? ["-NoExit", "-Command",
-         "chcp 65001 > $null; $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new()"]
-      : ["--login"];
+      ? ["-NoExit", "-Command", psCommand]
+      : bashArgs;
     const spawnConfig: TerminalSpawnConfig = {
       shellPath: isWin ? "powershell.exe" : "/bin/bash",
       shellArgs,
@@ -111,11 +153,12 @@ export class SessionRegistry {
     cwd: string,
     pluginDir: string,
     callbacks: ClaudeStreamCallbacks,
-    permissionMode: 'manual' | 'auto' = 'auto'
+    permissionMode: 'manual' | 'auto' = 'auto',
+    modelConfig?: ModelConfig
   ): UISessionEntry {
     this.evictIfNeeded("ui");
 
-    const client = new ClaudeSDKProvider(cwd, pluginDir, callbacks, permissionMode);
+    const client = new ClaudeSDKProvider(cwd, pluginDir, callbacks, permissionMode, modelConfig);
 
     const entry: UISessionEntry = {
       id,
