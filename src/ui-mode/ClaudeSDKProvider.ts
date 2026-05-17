@@ -39,6 +39,11 @@ export class ClaudeSDKProvider {
   private _permissionMode: 'manual' | 'auto';
   private _modelConfig?: ModelConfig;
 
+  // Enabled skills for this session
+  private _enabledSkills: string[] = [];
+  // Custom system rules
+  private _systemRules = "";
+
   // AsyncIterable 消息队列 — SDK 原生多轮模式
   private _messageQueue: SDKUserMessage[] = [];
   private _messageResolver: (() => void) | null = null;
@@ -102,6 +107,20 @@ export class ClaudeSDKProvider {
     return this._modelConfig;
   }
 
+  /** 设置当前会话可用的技能列表（对应 SDK options.skills）。kill 查询使下次 start() 生效 */
+  setEnabledSkills(skills: string[]): void {
+    this._enabledSkills = skills;
+    if (this.isRunning) {
+      console.log("[sdk-provider] killing query for skills update:", skills);
+      this.kill();
+    }
+  }
+
+  /** 设置自定义系统规则（对应 SDK options.systemPrompt） */
+  setSystemRules(rules: string): void {
+    this._systemRules = rules;
+  }
+
   /** 运行时更新模型配置。kill 当前查询后通过 resume 保留上下文。 */
   updateModelConfig(config: ModelConfig): void {
     const oldModel = this._modelConfig?.ANTHROPIC_MODEL || '(none)';
@@ -156,6 +175,11 @@ export class ClaudeSDKProvider {
     };
     if (this._modelConfig?.ANTHROPIC_MODEL) {
       options.model = this._modelConfig.ANTHROPIC_MODEL;
+    }
+    // 始终设置 skills：空数组 = 仅内置技能，非空 = 内置 + 指定的自定义技能
+    options.skills = this._enabledSkills.length > 0 ? this._enabledSkills : [];
+    if (this._systemRules) {
+      options.systemPrompt = this._systemRules;
     }
     if (resumeSessionId) {
       options.resume = resumeSessionId;

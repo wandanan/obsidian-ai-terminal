@@ -4,15 +4,7 @@ import type { SlashCommandDef } from '../claude-types';
 
 // ─── 预设命令 ───
 
-const DEFAULT_SLASH_COMMANDS: SlashCommandDef[] = [
-  { id: 'help', label: '/help', description: '显示帮助信息', category: 'system' },
-  { id: 'skill', label: '/skill', description: '管理技能', category: 'skill' },
-  { id: 'memory', label: '/memory', description: '管理记忆', category: 'memory' },
-  { id: 'clear', label: '/clear', description: '清空对话', category: 'system' },
-  { id: 'compact', label: '/compact', description: '压缩上下文', category: 'system' },
-  { id: 'cost', label: '/cost', description: '显示用量统计', category: 'system' },
-  { id: 'model', label: '/model', description: '切换模型', category: 'system' },
-];
+const DEFAULT_SLASH_COMMANDS: SlashCommandDef[] = [];
 
 // ─── 内联样式（临时方案，待 C11 集成时迁移至 ui-styles.ts） ───
 

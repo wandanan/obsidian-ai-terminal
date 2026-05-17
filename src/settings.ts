@@ -1,6 +1,8 @@
 import { App, PluginSettingTab, Setting } from "obsidian";
 import { ModelManager } from "./ui-mode/models/ModelManager";
 import type { ModelConfig } from "./ui-mode/models/ModelManager";
+import { SkillManager } from "./ui-mode/models/SkillManager";
+import type { SkillEntry } from "./ui-mode/models/SkillManager";
 
 export interface ConversationMeta {
   id: string;
@@ -19,6 +21,8 @@ export interface AIPluginSettings {
   terminalCwd: string;
   uiCwd: string;
   activeModelName: string;
+  enabledSkills: string[];
+  systemRules: string;
 }
 
 export const DEFAULT_SETTINGS: AIPluginSettings = {
@@ -28,17 +32,21 @@ export const DEFAULT_SETTINGS: AIPluginSettings = {
   terminalCwd: '',
   uiCwd: '',
   activeModelName: '',
+  enabledSkills: [],
+  systemRules: '',
 };
 
 export class AISettingTab extends PluginSettingTab {
   plugin: { settings: AIPluginSettings; saveSettings: () => Promise<void> };
   private modelManager: ModelManager;
+  private skillManager: SkillManager;
 
   constructor(app: App, plugin: { settings: AIPluginSettings; saveSettings: () => Promise<void> }) {
     super(app, plugin as any);
     this.plugin = plugin;
     const homeDir = process.env.HOME || process.env.USERPROFILE || '';
     this.modelManager = new ModelManager(homeDir);
+    this.skillManager = new SkillManager(homeDir, plugin.settings.enabledSkills);
   }
 
   display(): void {
@@ -116,6 +124,30 @@ export class AISettingTab extends PluginSettingTab {
           })
       );
 
+    // ─── System Rules ───
+
+    containerEl.createEl('h2', { text: '系统规则' });
+    containerEl.createEl('p', {
+      text: '自定义 AI 行为规则。这些规则会作为系统提示词注入到每次会话中。',
+      cls: 'setting-item-description',
+    });
+
+    new Setting(containerEl)
+      .setName('自定义规则')
+      .setDesc('每行一条规则，例如："始终使用中文回复"、"代码风格偏好简洁"')
+      .addTextArea(text => {
+        text
+          .setPlaceholder('始终使用中文回复\n优先使用 TypeScript 而非 JavaScript\n代码注释使用中文')
+          .setValue(this.plugin.settings.systemRules)
+          .onChange(async (value) => {
+            this.plugin.settings.systemRules = value;
+            await this.plugin.saveSettings();
+          });
+        text.inputEl.rows = 6;
+        text.inputEl.style.fontFamily = 'var(--font-mono)';
+        text.inputEl.style.fontSize = '13px';
+      });
+
     // ─── Model Management ───
 
     try {
@@ -130,6 +162,24 @@ export class AISettingTab extends PluginSettingTab {
       console.error('[AI Terminal] Model management section error:', e);
       containerEl.createEl('p', {
         text: `模型管理加载失败: ${e instanceof Error ? e.message : String(e)}`,
+        cls: 'setting-item-description',
+      });
+    }
+
+    // ─── Skill Management ───
+
+    try {
+      containerEl.createEl('h2', { text: '技能管理' });
+      containerEl.createEl('p', {
+        text: '管理 Claude Code 技能。技能安装在 ~/.claude/skills/<名称>/SKILL.md，启用后将在会话中可用。',
+        cls: 'setting-item-description',
+      });
+
+      this.renderSkillSection(containerEl);
+    } catch (e) {
+      console.error('[AI Terminal] Skill management section error:', e);
+      containerEl.createEl('p', {
+        text: `技能管理加载失败: ${e instanceof Error ? e.message : String(e)}`,
         cls: 'setting-item-description',
       });
     }
@@ -306,6 +356,152 @@ export class AISettingTab extends PluginSettingTab {
     cancelBtn.style.padding = '6px 16px';
     cancelBtn.addEventListener('click', () => {
       formDiv.remove();
+    });
+  }
+
+  // ─── Skill Management ───
+
+  private skillFormVisible = false;
+
+  private renderSkillSection(containerEl: HTMLElement): void {
+    this.skillManager.setEnabled(this.plugin.settings.enabledSkills);
+    const skills = this.skillManager.listSkills();
+
+    if (skills.length === 0) {
+      containerEl.createEl('p', {
+        text: '暂无已安装的技能。在 ~/.claude/skills/<名称>/ 中创建 SKILL.md 文件，或使用下方表单导入。',
+        cls: 'setting-item-description',
+      });
+    }
+
+    for (const skill of skills) {
+      this.renderSkillItem(containerEl, skill);
+    }
+
+    // 导入技能按钮 + 表单
+    if (!this.skillFormVisible) {
+      const addDiv = containerEl.createDiv();
+      addDiv.style.marginTop = '12px';
+      const addBtn = addDiv.createEl('button', { text: '+ 导入新技能' });
+      addBtn.style.padding = '6px 16px';
+      addBtn.style.fontSize = '13px';
+      addBtn.style.cursor = 'pointer';
+      addBtn.addEventListener('click', () => {
+        this.skillFormVisible = true;
+        this.display();
+      });
+    } else {
+      this.renderSkillForm(containerEl);
+    }
+  }
+
+  private renderSkillItem(containerEl: HTMLElement, skill: SkillEntry): void {
+    const setting = new Setting(containerEl);
+    setting.setName(skill.name);
+    setting.setDesc(
+      (skill.tools && skill.tools.length > 0 ? `工具: ${skill.tools.join(", ")}` : '无工具限制') +
+      (skill.permissionMode ? ` · 权限: ${skill.permissionMode}` : '')
+    );
+
+    setting.addButton(btn => {
+      btn.setButtonText('删除');
+      btn.setWarning();
+      btn.onClick(async () => {
+        if (confirm(`确定删除技能 "${skill.name}"？这将移除 ~/.claude/skills/${skill.id}/ 目录。`)) {
+          this.skillManager.removeSkill(skill.id);
+          this.plugin.settings.enabledSkills = this.plugin.settings.enabledSkills.filter(s => s !== skill.id);
+          await this.plugin.saveSettings();
+          this.display();
+        }
+      });
+    });
+
+    setting.addToggle(toggle => {
+      toggle.setValue(skill.enabled);
+      toggle.onChange(async (value) => {
+        skill.enabled = value;
+        const names = new Set(this.plugin.settings.enabledSkills);
+        if (value) names.add(skill.id);
+        else names.delete(skill.id);
+        this.plugin.settings.enabledSkills = [...names];
+        await this.plugin.saveSettings();
+      });
+    });
+  }
+
+  private renderSkillForm(containerEl: HTMLElement): void {
+    const formDiv = containerEl.createDiv();
+    formDiv.style.border = '1px solid var(--background-modifier-border)';
+    formDiv.style.borderRadius = '8px';
+    formDiv.style.padding = '16px';
+    formDiv.style.marginTop = '12px';
+    formDiv.style.background = 'var(--background-secondary)';
+
+    formDiv.createEl('h3', { text: '导入新技能' });
+
+    let idInput: HTMLInputElement;
+    new Setting(formDiv).setName('目录名').setDesc('技能标识符，如 my-skill').addText(t => {
+      t.setPlaceholder('my-skill');
+      idInput = t.inputEl;
+    });
+
+    let nameInput: HTMLInputElement;
+    new Setting(formDiv).setName('名称').setDesc('技能显示名称').addText(t => {
+      t.setPlaceholder('我的技能');
+      nameInput = t.inputEl;
+    });
+
+    let descInput: HTMLTextAreaElement;
+    new Setting(formDiv).setName('描述').setDesc('技能功能描述').addTextArea(t => {
+      t.setPlaceholder('描述此技能的用途和触发场景');
+      descInput = t.inputEl;
+      descInput.rows = 3;
+    });
+
+    let toolsInput: HTMLInputElement;
+    new Setting(formDiv).setName('工具 (可选)').setDesc('逗号分隔，如 Read, Write, Bash').addText(t => {
+      t.setPlaceholder('Read, Write, Edit, Glob, Grep, Bash');
+      toolsInput = t.inputEl;
+    });
+
+    const btnDiv = formDiv.createDiv();
+    btnDiv.style.display = 'flex';
+    btnDiv.style.gap = '8px';
+    btnDiv.style.marginTop = '12px';
+
+    const saveBtn = btnDiv.createEl('button', { text: '安装' });
+    saveBtn.style.padding = '6px 16px';
+    saveBtn.addEventListener('click', () => {
+      const id = idInput.value.trim();
+      const name = nameInput.value.trim();
+      const desc = descInput.value.trim();
+      if (!id || !name || !desc) {
+        alert('请填写目录名、名称和描述');
+        return;
+      }
+      if (!/^[a-zA-Z0-9_-]+$/.test(id)) {
+        alert('目录名只能包含字母、数字、横线和下划线');
+        return;
+      }
+
+      const tools = toolsInput.value.trim()
+        ? toolsInput.value.split(",").map(s => s.trim()).filter(Boolean)
+        : undefined;
+
+      const ok = this.skillManager.installSkill({ id, name, description: desc, tools });
+      if (ok) {
+        this.skillFormVisible = false;
+        this.display();
+      } else {
+        alert('安装失败，请检查控制台错误');
+      }
+    });
+
+    const cancelBtn = btnDiv.createEl('button', { text: '取消' });
+    cancelBtn.style.padding = '6px 16px';
+    cancelBtn.addEventListener('click', () => {
+      this.skillFormVisible = false;
+      this.display();
     });
   }
 }

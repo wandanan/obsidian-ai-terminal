@@ -49,14 +49,16 @@ import { escapeHtml } from "./ui-markdown";
 import { SessionRegistry } from "../core/session-registry";
 import type { UISessionEntry } from "../core/session-registry";
 import { InputManager } from "./input/InputManager";
-import { SkillsPanel, DEFAULT_SKILLS } from "./capabilities/SkillsPanel";
+import { SkillsPanel } from "./capabilities/SkillsPanel";
 import { WorkflowsPanel, DEFAULT_WORKFLOWS } from "./capabilities/WorkflowsPanel";
-import { MemoryPanel, DEFAULT_MEMORY } from "./capabilities/MemoryPanel";
+import { MemoryPanel } from "./capabilities/MemoryPanel";
 import { NoteTypeDetector } from "./context/NoteTypeDetector";
 import { QuickActions } from "./context/QuickActions";
 import { ModelManager } from "./models/ModelManager";
 import type { ModelConfig } from "./models/ModelManager";
 import { ModelPanel, injectModelPanelStyles } from "./models/ModelPanel";
+import { SkillManager } from "./models/SkillManager";
+import { MemoryManager } from "./models/MemoryManager";
 export const UI_MODE_VIEW_TYPE = "ai-terminal-ui-mode";
 
 // ── Module-level message store (survives view recreation) ──
@@ -79,6 +81,9 @@ interface UIModeOptions {
   permissionMode: 'manual' | 'auto';
   activeModelName?: string;
   onActiveModelChange?: (name: string) => void;
+  enabledSkills?: string[];
+  onSkillsChange?: (skills: string[]) => void;
+  systemRules?: string;
 }
 
 interface StreamingState {
@@ -108,6 +113,7 @@ interface UITab {
   sendBtn: HTMLButtonElement;
   headerStatusEl: HTMLElement | null;
   headerCwdEl: HTMLElement | null;
+  lastCost: string;
 
   // Streaming state
   streamingState: StreamingState | null;
@@ -571,6 +577,10 @@ export class UIModeView extends ItemView {
   private activeModelConfig: ModelConfig | null = null;
   private modelIndicatorBtn: HTMLButtonElement | null = null;
 
+  // Skill & Memory management
+  private skillManager: SkillManager | null = null;
+  private memoryManager: MemoryManager | null = null;
+
   // Word rotator lists (shared across tabs)
   private _outputWords = [
     "Photosynthesizing…", "Synthesizing…", "Computing…",
@@ -618,6 +628,10 @@ export class UIModeView extends ItemView {
     this.modelManager = new ModelManager(homeDir);
     this.modelPanel = new ModelPanel();
     injectModelPanelStyles(doc);
+
+    // 2c. Initialize skill & memory management
+    this.skillManager = new SkillManager(homeDir, this.options.enabledSkills || []);
+    this.memoryManager = new MemoryManager(homeDir);
 
     // 3. TopBar (existing)
     this.renderTopBar();
@@ -703,6 +717,8 @@ export class UIModeView extends ItemView {
     this.modelPanel = null;
     this.activeModelConfig = null;
     this.modelIndicatorBtn = null;
+    this.skillManager = null;
+    this.memoryManager = null;
   }
 
   // ─── Tab Bar Rendering ───
@@ -842,11 +858,26 @@ export class UIModeView extends ItemView {
     this.skillsPopupEl = popupContainer.createDiv({ cls: 'cap-popup' });
     this.skillsPanel = new SkillsPanel(this.skillsPopupEl);
     this.skillsPanel.onToggle((id, enabled) => {
-      const cmd = enabled ? `/skill activate ${id}` : `/skill deactivate ${id}`;
+      // 1. Update skill manager state
+      const names = new Set(this.skillManager?.getEnabledNames() ?? []);
+      if (enabled) names.add(id); else names.delete(id);
+      this.skillManager?.setEnabled([...names]);
+
+      // 2. Persist via settings callback
+      this.options.onSkillsChange?.(this.skillManager?.getEnabledNames() ?? []);
+
+      // 3. Update SDK provider — 通过 options.skills 传递给 Claude Code
+      //    kill 当前查询，下次消息 start() 加载新技能列表
       const activeTab = this.getActiveTab();
       if (activeTab) {
-        activeTab.inputEl.value = cmd;
-        this.handleSend(activeTab);
+        activeTab.client.setEnabledSkills(this.skillManager?.getEnabledNames() ?? []);
+        const skill = this.skillManager?.getSkill(id);
+        addSystemMessage(activeTab.messagesEl,
+          enabled
+            ? `技能「${skill?.name || id}」已启用`
+            : `技能「${skill?.name || id}」已停用`
+        );
+        scrollToBottom(activeTab.messagesEl);
       }
     });
 
@@ -878,11 +909,13 @@ export class UIModeView extends ItemView {
       }
     });
     this.memoryPanel.onRemove((id) => {
-      const entry = DEFAULT_MEMORY.find(m => m.id === id);
+      const entries = this.memoryManager?.listMemory() ?? [];
+      const entry = entries.find(m => m.id === id);
       if (entry) {
         const activeTab = this.getActiveTab();
         if (activeTab) {
-          activeTab.inputEl.value = `/memory remove "${entry.label}"`;
+          const label = entry.name || entry.label || entry.id;
+          activeTab.inputEl.value = `/memory remove "${label}"`;
           this.handleSend(activeTab);
         }
       }
@@ -909,15 +942,9 @@ export class UIModeView extends ItemView {
           this.handleSend(activeTab);
         }
       },
-      onSlashCommand: (cmd) => {
-        // Auto-send system slash commands (e.g. /model, /help, /cost, /clear, /compact)
-        // so users don't need to know the exact syntax
-        if (cmd.category === 'system') {
-          const activeTab = this.getActiveTab();
-          if (activeTab && !activeTab.isProcessing) {
-            this.sendMessage();
-          }
-        }
+      onSlashCommand: (_cmd) => {
+        // 斜杠命令由 sendMessage() 中的 handleSlashCommand() 拦截处理
+        // 不在此处自动发送——避免绕过拦截器
       },
       onEscape: () => {
         // Close capability popup if open
@@ -995,15 +1022,19 @@ export class UIModeView extends ItemView {
 
   private renderCapPopupContent(type: 'skills' | 'workflows' | 'memory'): void {
     switch (type) {
-      case 'skills':
-        this.skillsPanel?.renderPopup(this.skillsPopupEl!, DEFAULT_SKILLS);
+      case 'skills': {
+        const skills = this.skillManager?.listSkills() ?? [];
+        this.skillsPanel?.renderPopup(this.skillsPopupEl!, skills);
         break;
+      }
       case 'workflows':
         this.workflowsPanel?.renderPopup(this.workflowsPopupEl!, DEFAULT_WORKFLOWS);
         break;
-      case 'memory':
-        this.memoryPanel?.renderPopup(this.memoryPopupEl!, DEFAULT_MEMORY);
+      case 'memory': {
+        const memory = this.memoryManager?.listMemory() ?? [];
+        this.memoryPanel?.renderPopup(this.memoryPopupEl!, memory);
         break;
+      }
     }
   }
 
@@ -1113,10 +1144,11 @@ export class UIModeView extends ItemView {
     const inputEl = this.inputManager?.inputElement;
     if (!inputEl) return;
 
+    const text = inputEl.value.trim();
+    if (!text) return;
+
     if (tab.isProcessing) {
       // Queue or ignore when processing
-      const text = inputEl.value.trim();
-      if (!text) return;
       if (tab.messageQueue.length >= 3) {
         addSystemMessage(tab.messagesEl, '排队已满（最多3条），请等候');
         return;
@@ -1221,7 +1253,8 @@ export class UIModeView extends ItemView {
 
     // Create callbacks and register with SessionRegistry
     const callbacks = this.createTabCallbacks(id);
-    const entry = this.registry.createUI(id, cwd, this.options.pluginDir, callbacks, this.options.permissionMode, this.activeModelConfig ?? undefined);
+    const entry = this.registry.createUI(id, cwd, this.options.pluginDir, callbacks, this.options.permissionMode, this.activeModelConfig ?? undefined, this.skillManager?.getEnabledNames());
+    if (this.options.systemRules) entry.client.setSystemRules(this.options.systemRules);
 
     // Build DOM
     const tab = this.buildTab(id, cwd, entry.client);
@@ -1375,7 +1408,8 @@ export class UIModeView extends ItemView {
 
     // Create new SDK session with new cwd
     const callbacks = this.createTabCallbacks(id);
-    const entry = this.registry.createUI(id, newCwd, this.options.pluginDir, callbacks, this.options.permissionMode, this.activeModelConfig ?? undefined);
+    const entry = this.registry.createUI(id, newCwd, this.options.pluginDir, callbacks, this.options.permissionMode, this.activeModelConfig ?? undefined, this.skillManager?.getEnabledNames());
+    if (this.options.systemRules) entry.client.setSystemRules(this.options.systemRules);
 
     // Build new DOM
     const newTab = this.buildTab(id, newCwd, entry.client);
@@ -1864,9 +1898,10 @@ export class UIModeView extends ItemView {
     tab.currentToolRowRef.el = null;
     const cost = event.total_cost_usd;
     if (cost > 0) {
+      tab.lastCost = `$${cost.toFixed(4)} · ${event.duration_ms}ms`;
       addSystemMessage(
         tab.messagesEl,
-        `完成 · $${cost.toFixed(4)} · ${event.duration_ms}ms`,
+        `完成 · ${tab.lastCost}`,
       );
     }
     this.inputManager?.setSendEnabled(true);

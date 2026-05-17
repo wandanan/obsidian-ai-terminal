@@ -154,11 +154,15 @@ export class SessionRegistry {
     pluginDir: string,
     callbacks: ClaudeStreamCallbacks,
     permissionMode: 'manual' | 'auto' = 'auto',
-    modelConfig?: ModelConfig
+    modelConfig?: ModelConfig,
+    enabledSkills?: string[]
   ): UISessionEntry {
     this.evictIfNeeded("ui");
 
     const client = new ClaudeSDKProvider(cwd, pluginDir, callbacks, permissionMode, modelConfig);
+    if (enabledSkills && enabledSkills.length > 0) {
+      client.setEnabledSkills(enabledSkills);
+    }
 
     const entry: UISessionEntry = {
       id,

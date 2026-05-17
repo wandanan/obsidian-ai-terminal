@@ -117,9 +117,49 @@ const SKILLS_PANEL_STYLES = `
   font-size: var(--text-xs);
   color: var(--color-text-muted);
   line-height: var(--leading-normal);
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+.cap-skill-meta {
+  display: flex;
+  gap: 4px;
+  font-size: 10px;
+  color: var(--color-text-muted);
+  opacity: 0.7;
+}
+
+.cap-skill-tools {
+  font-family: var(--font-mono, monospace);
+}
+
+.cap-skill-body {
+  margin-top: 4px;
+  padding: 6px 8px;
+  background: var(--color-surface-hover);
+  border-radius: 4px;
+  font-size: 11px;
+  font-family: var(--font-mono, monospace);
+  white-space: pre-wrap;
+  max-height: 120px;
+  overflow-y: auto;
+  color: var(--color-text-secondary);
+  line-height: 1.4;
+}
+
+.cap-skill-expand-btn, .cap-skill-collapse-btn {
+  font-size: 10px;
+  padding: 1px 6px;
+  border: none;
+  background: transparent;
+  color: var(--color-accent);
+  cursor: pointer;
+  margin-top: 2px;
+}
+.cap-skill-expand-btn:hover, .cap-skill-collapse-btn:hover {
+  text-decoration: underline;
 }
 
 /* SkillsPanel — full page */
@@ -231,6 +271,8 @@ export class SkillsPanel {
   private renderSkillItem(parent: HTMLElement, skill: SkillDef): void {
     const item = parent.createDiv({ cls: 'cap-skill-item' });
     item.setAttribute('data-skill-id', skill.id);
+    // 描述作为 tooltip
+    if (skill.description) item.title = skill.description.replace(/\n/g, " ");
 
     // Toggle switch
     const toggleLabel = item.createEl('label', { cls: 'cap-toggle-switch' });
@@ -240,20 +282,12 @@ export class SkillsPanel {
 
     checkbox.addEventListener('change', () => {
       const newEnabled = checkbox.checked;
-      // 更新内部状态
       const idx = this.skills.findIndex(s => s.id === skill.id);
-      if (idx !== -1) {
-        this.skills[idx].enabled = newEnabled;
-      }
-      // 调用回调
-      if (this.toggleCallback) {
-        this.toggleCallback(skill.id, newEnabled);
-      }
+      if (idx !== -1) this.skills[idx].enabled = newEnabled;
+      if (this.toggleCallback) this.toggleCallback(skill.id, newEnabled);
     });
 
-    // Skill info
-    const info = item.createDiv({ cls: 'cap-skill-info' });
-    info.createSpan({ cls: 'cap-skill-name', text: skill.name });
-    info.createSpan({ cls: 'cap-skill-desc', text: skill.description });
+    // 仅显示技能名
+    item.createSpan({ cls: 'cap-skill-name', text: skill.name });
   }
 }

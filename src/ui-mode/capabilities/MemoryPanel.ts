@@ -1,25 +1,17 @@
 // MemoryPanel.ts — 记忆管理面板（标签云 + 搜索 + 添加/删除）
 
-import type { MemoryEntry } from './types';
+import type { MemoryEntry, MemoryType } from './types';
 
 // ─── Category display names ───
 
-const CATEGORY_LABELS: Record<MemoryEntry['category'], string> = {
-  preference: '用户偏好',
-  context: '项目上下文',
+const CATEGORY_LABELS: Record<MemoryType, string> = {
+  user: '用户偏好',
   feedback: '反馈记录',
+  project: '项目上下文',
+  reference: '参考信息',
 };
 
-const CATEGORY_ORDER: MemoryEntry['category'][] = ['preference', 'context', 'feedback'];
-
-// ─── Default preset memory entries ───
-
-export const DEFAULT_MEMORY: MemoryEntry[] = [
-  { id: 'm1', category: 'preference', label: '中文回复' },
-  { id: 'm2', category: 'preference', label: '代码风格: 简洁' },
-  { id: 'm3', category: 'context', label: '项目: obsidian-ai-terminal' },
-  { id: 'm4', category: 'feedback', label: '偏好结构化输出' },
-];
+const CATEGORY_ORDER: MemoryType[] = ['user', 'feedback', 'project', 'reference'];
 
 // ─── MemoryPanel class ───
 
@@ -44,14 +36,14 @@ export class MemoryPanel {
 
   /** Render into the main container (full-page mode) */
   render(entries: MemoryEntry[]): void {
-    this.entries = entries.length > 0 ? entries : [...DEFAULT_MEMORY];
+    this.entries = entries;
     this.containerEl.empty();
     this.renderContent(this.containerEl);
   }
 
   /** Render into a popup element (popup mode) */
   renderPopup(popupEl: HTMLDivElement, entries: MemoryEntry[]): void {
-    this.entries = entries.length > 0 ? entries : [...DEFAULT_MEMORY];
+    this.entries = entries;
     popupEl.empty();
     this.renderContent(popupEl);
   }
@@ -99,7 +91,7 @@ export class MemoryPanel {
       const tagCloud = catDiv.createDiv({ cls: 'tag-cloud' });
 
       // Render tags for this category
-      const catEntries = this.entries.filter(e => e.category === cat);
+      const catEntries = this.entries.filter(e => (e.type || e.category) === cat);
       for (const entry of catEntries) {
         const tag = this.createTagEl(entry);
         tagCloud.appendChild(tag);
@@ -160,7 +152,8 @@ export class MemoryPanel {
     tag.style.color = 'var(--color-text)';
     tag.style.margin = '2px';
 
-    const labelSpan = tag.createSpan({ cls: 'tag-label', text: entry.label });
+    const labelSpan = tag.createSpan({ cls: 'tag-label', text: entry.name || entry.label || entry.id });
+    tag.title = entry.description || '';
 
     const removeSpan = tag.createSpan({ cls: 'tag-remove', text: '×' });
     removeSpan.style.cursor = 'pointer';
@@ -205,7 +198,7 @@ export class MemoryPanel {
     for (const [id, tagEl] of this.tagEls) {
       const entry = this.entries.find(e => e.id === id);
       if (!entry) continue;
-      const matches = query === '' || entry.label.toLowerCase().includes(query);
+      const matches = query === '' || (entry.name || entry.label || '').toLowerCase().includes(query) || (entry.description || '').toLowerCase().includes(query);
       tagEl.style.display = matches ? '' : 'none';
     }
   }

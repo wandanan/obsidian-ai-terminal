@@ -67,9 +67,12 @@ function syncToVault(vaultRoot) {
   fs.mkdirSync(obsidianPluginDir, { recursive: true });
 
   // Copy everything except node_modules (native modules may be locked by running plugin)
+  // 先删目标文件避免 Windows 文件锁导致覆写失败
   for (const entry of fs.readdirSync(pluginRoot)) {
     if (entry === "node_modules") continue;
-    fs.cpSync(path.join(pluginRoot, entry), path.join(obsidianPluginDir, entry), { recursive: true, force: true });
+    const dst = path.join(obsidianPluginDir, entry);
+    try { fs.rmSync(dst, { recursive: true, force: true }); } catch { }
+    fs.cpSync(path.join(pluginRoot, entry), dst, { recursive: true, force: true });
   }
 
   // Sync node_modules/node-pty (skip locked native files gracefully)

@@ -4,6 +4,9 @@ import process from "node:process";
 
 const production = process.argv[2] === "production";
 
+// 构建前删除旧文件，避免 Windows 文件锁导致覆写失败
+try { fs.unlinkSync("main.js"); } catch { /* 不存在则忽略 */ }
+
 await esbuild.build({
   entryPoints: ["src/main.ts"],
   bundle: true,
