@@ -46,6 +46,7 @@ import {
   summarizeToolInputCompact,
   renderStatusWord,
   setThinkingActive,
+  setThinkingScrollable,
   type TurnSlots,
 } from "./ui-components";
 import { escapeHtml } from "./ui-markdown";
@@ -137,9 +138,9 @@ interface UITab {
   // Status bar
   messageStartTime: number;
   statusTimer: number | null;
-  wordRotator: number | null;
   currentOutputTokens: number;
   isThinking: boolean;
+  wordRotator: number | null;
   wordIndex: number;
 
   // Tab UI
@@ -582,15 +583,6 @@ export class UIModeView extends ItemView {
   private skillManager: SkillManager | null = null;
   private memoryManager: MemoryManager | null = null;
 
-  // Word rotator lists (shared across tabs)
-  private _outputWords = [
-    "Photosynthesizing…", "Synthesizing…", "Computing…",
-    "Reasoning…", "Analyzing…", "Processing…", "Brainstorming…",
-  ];
-  private _thinkingWords = [
-    "Contemplating…", "Pondering…", "Reflecting…",
-    "Ruminating…", "Cogitating…", "Deliberating…", "Meditating…",
-  ];
 
   constructor(leaf: WorkspaceLeaf, options: UIModeOptions) {
     super(leaf);
@@ -1241,9 +1233,9 @@ export class UIModeView extends ItemView {
       compContentRef: { el: null },
       messageStartTime: 0,
       statusTimer: null,
-      wordRotator: null,
       currentOutputTokens: 0,
       isThinking: false,
+      wordRotator: null,
       wordIndex: 0,
       tabBtnEl,
       closeBtnEl,
@@ -1483,6 +1475,7 @@ export class UIModeView extends ItemView {
     inputEl.value = "";
     inputEl.style.height = "auto";
     tab.turnActive = false;
+    tab.messageStartTime = 0;  // 新消息重置累计计时
     tab.deniedTools = [];
     showWaitingIndicator(tab.messagesEl);
     tab.isProcessing = true;
@@ -1532,31 +1525,30 @@ export class UIModeView extends ItemView {
 
   private startStatusTracking(tab: UITab): void {
     this.clearStatusTracking(tab);
-    tab.messageStartTime = Date.now();
+    // 仅首次开始计时，后续 agentic loop 复用累计时间
+    if (!tab.messageStartTime) tab.messageStartTime = Date.now();
     tab.currentOutputTokens = 0;
     tab.isThinking = false;
     tab.wordIndex = 0;
-    // 使用固定状态槽，初始显示旋转单词
+    // 使用固定状态槽，初始显示静态单词
     renderStatusWord(tab.turnSlots?.statusEl ?? null, true);
+    // 计时器每秒更新
     tab.statusTimer = window.setInterval(() => this.updateStatusBar(tab), 1000);
+    // spinner 字符动画 80ms
     tab.wordRotator = window.setInterval(() => {
-      const list = tab.isThinking ? this._thinkingWords : this._outputWords;
-      tab.wordIndex = (tab.wordIndex + 1) % list.length;
+      tab.wordIndex = (tab.wordIndex + 1) % 8;
       this.updateStatusBar(tab);
-    }, 2500);
+    }, 80);
   }
 
   private updateStatusBar(tab: UITab): void {
     const statusEl = tab.turnSlots?.statusEl;
     if (!statusEl) return;
     const elapsed = Math.floor((Date.now() - tab.messageStartTime) / 1000);
-    const list = tab.isThinking ? this._thinkingWords : this._outputWords;
-    const word = list[tab.wordIndex % list.length];
-    const tokensStr =
-      tab.currentOutputTokens > 0 ? ` · ↓ ${tab.currentOutputTokens} tokens` : "";
-    const turnStr = tab.turnCount > 0 ? ` · #${tab.turnCount + 1}` : "";
-    statusEl.innerHTML = `<span class="ui-stream-status-spinner">${svgLoader()}</span> <span class="ui-stream-status-word">${word}</span> <span class="ui-stream-status-meta">(${elapsed}s${tokensStr}${turnStr})</span>`;
-    statusEl.style.display = "block";
+    const word = tab.isThinking ? "Contemplating…" : "Generating…";
+    const spinChars = ['⣾', '⣽', '⣻', '⢿', '⡿', '⣟', '⣯', '⣷'] as readonly string[];
+    const spinChar = spinChars[tab.wordIndex % 8];
+    statusEl.innerHTML = `<span class="ui-stream-status-spinner">${spinChar}</span> <span class="ui-stream-status-word">${word}</span> <span class="ui-stream-status-meta">(${elapsed}s)</span>`;
   }
 
   private clearStatusTracking(tab: UITab): void {
@@ -1568,11 +1560,7 @@ export class UIModeView extends ItemView {
       clearInterval(tab.wordRotator);
       tab.wordRotator = null;
     }
-    // 隐藏状态词而不是移除 DOM
-    const statusEl = tab.turnSlots?.statusEl;
-    if (statusEl) {
-      statusEl.style.display = "none";
-    }
+    // 停止计时但保留最后一次显示的状态词
   }
 
   // ─── Tab Callbacks: Init ───
@@ -1618,9 +1606,10 @@ export class UIModeView extends ItemView {
           tab.compContentRef.el = null;
           tab.currentToolRowEl = null;
         } else {
-          // Agentic loop: 三段结构位置固定不变，只需清理运行状态
+          // Agentic loop: 保留思考内容，只重置内容引用
           tab.compContentRef.el = null;
         }
+        setThinkingScrollable(tab.turnSlots?.thinkingBodyEl ?? null, false);
         this.startStatusTracking(tab);
         break;
       }
@@ -1700,11 +1689,9 @@ export class UIModeView extends ItemView {
         break;
       }
       case "message_stop": {
-        // 停止旋转单词和思考光标
+        // 保留 spinner + 计时器持续运行
         setThinkingActive(tab.turnSlots?.thinkingBodyEl ?? null, false);
-        renderStatusWord(tab.turnSlots?.statusEl ?? null, false);
         tab.streamingState = null;
-        this.clearStatusTracking(tab);
         break;
       }
     }
@@ -1725,11 +1712,7 @@ export class UIModeView extends ItemView {
         if (item.is_error && isPermissionError(item.content)) continue;
 
         if (tab.currentToolRowEl) {
-          tab.currentToolRowEl.addClass("ui-tool-row-done");
           tab.currentToolRowEl.removeClass("processing");
-          const cursor = tab.currentToolRowEl.querySelector(".cursor");
-          if (cursor) (cursor as HTMLElement).style.display = "none";
-          // 状态节点类名（带动画）
           if (item.is_error) {
             tab.currentToolRowEl.addClass("error");
           } else {
@@ -1889,17 +1872,15 @@ export class UIModeView extends ItemView {
     removeWaitingIndicator(tab.messagesEl);
     tab.turnCount++;
     tab.lastActivityAt = Date.now();
-    tab.turnActive = false;
+    // agentic loop: 不销毁 turn / chain，让工具链跨周期复用
+    tab.turnActive = true;
     tab.isProcessing = false;
     tab.deniedTools = [];
     if (event.is_error) {
       addSystemMessage(tab.messagesEl, `会话结束: ${event.subtype}`);
     }
     finalizeAITurn(tab.currentTurnEl);
-    tab.currentTurnEl = null;
-    tab.compContentRef.el = null;
-    tab.currentToolRowEl = null;
-    tab.turnSlots = null;
+    setThinkingScrollable(tab.turnSlots?.thinkingBodyEl ?? null, true);
     const cost = event.total_cost_usd;
     if (cost > 0) {
       tab.lastCost = `$${cost.toFixed(4)} · ${event.duration_ms}ms`;
@@ -1919,6 +1900,8 @@ export class UIModeView extends ItemView {
     // Small delay so the user sees the queue drain
     setTimeout(() => {
       tab.deniedTools = [];
+      tab.turnActive = false;  // 新消息需要新 turn
+      tab.messageStartTime = 0;
       showWaitingIndicator(tab.messagesEl);
       tab.isProcessing = true;
       this.updateSendBtnState(tab);

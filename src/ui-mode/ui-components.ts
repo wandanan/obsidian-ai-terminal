@@ -108,12 +108,10 @@ export function startAITurn(messagesContainer: HTMLElement, toolName: string, tu
   const label = turn.createDiv({ cls: "ui-ai-turn-label" });
   label.textContent = toolName;
 
-  // 三层固定结构：工具链 → 状态词 → 思考内容
+  // 三层固定结构：始终占据空间，切换 visibility 而非 display
   turnSlots.chainEl = turn.createDiv({ cls: "ui-turn-chain-slot" });
   turnSlots.statusEl = turn.createDiv({ cls: "ui-turn-status-slot" });
   turnSlots.thinkingBodyEl = turn.createDiv({ cls: "ui-turn-thinking-slot" });
-  // 思考框初始隐藏，有内容时才显示
-  turnSlots.thinkingBodyEl.style.display = "none";
 
   forceScrollToBottom(messagesContainer);
   return turn;
@@ -125,14 +123,12 @@ export interface TurnSlots {
   thinkingBodyEl: HTMLElement | null;
 }
 
-let _statusWordIdx = 0;
 export function renderStatusWord(statusEl: HTMLElement | null, visible: boolean): void {
   if (!statusEl) return;
   if (visible) {
-    statusEl.textContent = STATUS_WORDS[_statusWordIdx++ % STATUS_WORDS.length];
-    statusEl.style.display = "block";
+    statusEl.innerHTML = `<span class="ui-stream-status-spinner">⣾</span> <span class="ui-stream-status-word">Contemplating…</span>`;
   } else {
-    statusEl.style.display = "none";
+    statusEl.innerHTML = "&nbsp;";
   }
 }
 
@@ -145,13 +141,90 @@ export function setThinkingActive(bodyEl: HTMLElement | null, active: boolean): 
   }
 }
 
+/** AI 输出完成后调用，允许用户滚轮翻阅思考内容 */
+export function setThinkingScrollable(bodyEl: HTMLElement | null, scrollable: boolean): void {
+  if (!bodyEl) return;
+  if (scrollable) {
+    bodyEl.setAttribute('data-scrollable', 'true');
+  } else {
+    bodyEl.removeAttribute('data-scrollable');
+  }
+}
+
 // ─── Three independent visual components ───
 
-// 旋转单词列表
-const STATUS_WORDS = [
-  "Photosynthesizing…", "Synthesizing…", "Computing…",
-  "Reasoning…", "Analyzing…", "Processing…", "Brainstorming…",
-];
+// Lerp 滚动引擎 — 永不停止的 RAF 循环（与参考一致）
+// 支持鼠标滚轮手动翻阅
+interface LerpState { y: number; target: number; raf: number; userOffset: number; autoTarget: number; manual: boolean; }
+const _lerpState = new WeakMap<HTMLElement, LerpState>();
+
+function ensureLerpLoop(canvas: HTMLElement): void {
+  let st = _lerpState.get(canvas);
+  if (!st) {
+    st = { y: 0, target: 0, raf: 0, userOffset: 0, autoTarget: 0, manual: false };
+    _lerpState.set(canvas, st);
+  }
+  if (st.raf) return;
+  function tick() {
+    const s = _lerpState.get(canvas);
+    if (!s || !canvas.isConnected) { st!.raf = 0; return; }
+    const effective = s.manual ? s.autoTarget + s.userOffset : s.target;
+    const dist = effective - s.y;
+    s.y += dist * 0.1;
+    canvas.style.transform = `translate3d(0, ${s.y}px, 0)`;
+    if (Math.abs(dist) > 0.05) {
+      s.raf = requestAnimationFrame(tick);
+    } else {
+      s.y = effective;
+      s.raf = requestAnimationFrame(tick);  // 永不停止
+    }
+  }
+  st.raf = requestAnimationFrame(tick);
+}
+
+function bindWheelScroll(canvas: HTMLElement, slot: HTMLElement): void {
+  if (slot.hasAttribute('data-wheel-bound')) return;
+  slot.setAttribute('data-wheel-bound', 'true');
+
+  slot.addEventListener('wheel', (e) => {
+    // 仅在 AI 输出完成后允许滚轮翻阅
+    if (slot.getAttribute('data-scrollable') !== 'true') return;
+    const st = _lerpState.get(canvas);
+    if (!st) return;
+    e.preventDefault();
+
+    // 首次滚轮：记录当前 autoTarget，切换到手动模式
+    if (!st.manual) {
+      st.manual = true;
+      st.autoTarget = st.target;  // 冻结自动目标
+      st.userOffset = 0;
+    }
+
+    // 滚轮向上 → userOffset 增大 → 内容上滚（看更早的）
+    // 滚轮向下 → userOffset 减小 → 内容下滚（看更新的）
+    st.userOffset += e.deltaY * 0.5;
+    // 限制范围：0（最新内容/底部）到 -st.autoTarget（最早内容/顶部）
+    const maxUp = -st.autoTarget;
+    st.userOffset = Math.max(0, Math.min(maxUp, st.userOffset));
+
+    // 3 秒无滚轮操作后恢复自动跟底
+    clearTimeout((slot as any)._wheelTimeout);
+    (slot as any)._wheelTimeout = setTimeout(() => {
+      st.manual = false;
+      st.userOffset = 0;
+    }, 3000);
+  }, { passive: false });
+
+  // 鼠标离开时恢复自动模式
+  slot.addEventListener('mouseleave', () => {
+    const st = _lerpState.get(canvas);
+    if (st && st.manual) {
+      clearTimeout((slot as any)._wheelTimeout);
+      st.manual = false;
+      st.userOffset = 0;
+    }
+  });
+}
 
 export function renderThinking(
   _turnEl: HTMLElement,
@@ -159,63 +232,119 @@ export function renderThinking(
   text: string
 ): void {
   if (!thinkingBodyEl) return;
-  thinkingBodyEl.style.display = "block";
-  thinkingBodyEl.textContent = text;
+  thinkingBodyEl.style.visibility = "visible";
+
+  // 获取或创建滚动画布
+  let canvas = thinkingBodyEl.querySelector('.ui-turn-thinking-canvas') as HTMLElement | null;
+  if (!canvas) {
+    canvas = document.createElement('div');
+    canvas.className = 'ui-turn-thinking-canvas';
+    thinkingBodyEl.appendChild(canvas);
+    bindWheelScroll(canvas, thinkingBodyEl);
+  }
+
+  // 逐行更新：已有行刷新内容，新行追加
+  const newLines = text.split('\n');
+  const existingLines = canvas.querySelectorAll('.log-line');
+
+  for (let i = 0; i < newLines.length; i++) {
+    if (!newLines[i].trim()) continue;
+    if (i < existingLines.length) {
+      // 流式更新：刷新已有行的最新内容
+      (existingLines[i] as HTMLElement).textContent = newLines[i];
+    } else {
+      const line = document.createElement('div');
+      line.className = 'log-line';
+      line.textContent = newLines[i];
+      canvas.appendChild(line);
+    }
+  }
+
+  // 清理旧行（最多保留 60 行）
+  const allLines = canvas.querySelectorAll('.log-line');
+  while (allLines.length > 60) {
+    allLines[0].remove();
+  }
+
+  // 合并极短孤行：首行 <8 字符且被第二行前缀包含时移除
+  if (allLines.length >= 2) {
+    const first = allLines[0] as HTMLElement;
+    const second = allLines[1] as HTMLElement;
+    const ft = (first.textContent || '').trim();
+    const st = (second.textContent || '').trim();
+    if (ft.length < 8 && st.startsWith(ft)) {
+      first.remove();
+    }
+  }
+
+  // Lerp 滚动：推到视口底部，-15 补偿 padding
+  const viewH = thinkingBodyEl.offsetHeight;
+  const canvasH = canvas.scrollHeight;
+  const st = _lerpState.get(canvas);
+  if (st) {
+    const newTarget = canvasH > viewH ? viewH - canvasH - 15 : 0;
+    st.target = newTarget;
+    // 非手动模式下同步 autoTarget（用于恢复）
+    if (!st.manual) {
+      st.autoTarget = newTarget;
+    }
+  }
+  ensureLerpLoop(canvas);
 }
 
-// 创建工具链连接器（——●—— 光效连线）
-function createConnector(container: HTMLElement, stepIndex: number): void {
+// 创建工具链连接器（呼吸流光 + CSS 变量随机化周期/相位）
+function createConnector(container: HTMLElement): void {
   const conn = container.createDiv({ cls: "tool-connector" });
-  conn.style.setProperty("--delay", `${stepIndex * 0.4}s`);
-  conn.createDiv({ cls: "conn-line" });
-  conn.createDiv({ cls: "conn-photon" });
-  conn.createDiv({ cls: "conn-dot" });
-}
-
-// 触发复用脉冲动效
-function triggerReusePulse(el: HTMLElement): void {
-  el.removeClass("reuse");
-  void el.offsetWidth;
-  el.addClass("reuse");
+  const dur = (Math.random() * 8 + 2).toFixed(1);       // 2-10s 随机周期
+  const del = -(Math.random() * parseFloat(dur)).toFixed(1); // 随机负延迟
+  conn.style.setProperty('--breathe-dur', `${dur}s`);
+  conn.style.setProperty('--breathe-del', `${del}s`);
+  setTimeout(() => conn.addClass("active"), 50);
 }
 
 export function renderToolCall(
   chainEl: HTMLElement,
   toolName: string,
-  partialInput: string,
+  _partialInput: string,
   currentToolRowRef: { el: HTMLElement | null }
 ): void {
   if (!chainEl.classList.contains("tool-chain")) {
     chainEl.addClass("tool-chain");
   }
 
-  // 查找该工具是否已在链中
-  const existingNode = chainEl.querySelector(`.ui-tool-row.node[data-tool-name="${CSS.escape(toolName)}"]`) as HTMLElement | null;
-
+  // 扫描链中所有子节点，同名工具回收复用
+  const children = chainEl.children;
+  let existingNode: HTMLElement | null = null;
+  let nodeCount = 0;
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i] as HTMLElement;
+    if (child.classList.contains("ui-tool-row") && child.classList.contains("node")) {
+      nodeCount++;
+      if (child.getAttribute("data-tool-name") === toolName) {
+        existingNode = child;
+        break;
+      }
+    }
+  }
   if (existingNode) {
-    // 工具已在链中 → 不入链，临时激活 + 脉冲表示复用
     existingNode.removeClass("ui-tool-row-done");
     existingNode.addClass("processing");
-    const cursor = existingNode.querySelector(".cursor");
-    if (cursor) (cursor as HTMLElement).style.display = "inline-block";
     const status = existingNode.querySelector(".ui-tool-status");
     if (status) status.innerHTML = "";
-    triggerReusePulse(existingNode);
     currentToolRowRef.el = existingNode;
-  } else {
-    // 新工具入链：创建节点 + 入链动效 + 连接器
-    const existingRows = chainEl.querySelectorAll(".ui-tool-row.node");
-    const stepIdx = existingRows.length;
-    if (stepIdx > 0) {
-      createConnector(chainEl, stepIdx);
-    }
-    const row = chainEl.createDiv({ cls: "ui-tool-row node processing" });
-    row.style.setProperty("--delay", `${stepIdx * 0.4}s`);
-    row.setAttribute("data-tool-name", toolName);
-    const icon = getToolIcon(toolName);
-    row.innerHTML = `<span class="ui-tool-row-icon">${icon}</span> <span class="ui-tool-row-name">${escapeHtml(toolName)}</span> <span class="ui-tool-row-params"></span> <span class="ui-tool-status"></span><span class="cursor"></span>`;
-    currentToolRowRef.el = row;
+    return;
   }
+
+  // 新工具入链：连接器 + 节点
+  if (nodeCount > 0) {
+    createConnector(chainEl);
+  }
+  const row = chainEl.createDiv({ cls: "ui-tool-row node processing" });
+  row.setAttribute("data-tool-name", toolName);
+  const icon = getToolIcon(toolName);
+  row.innerHTML = `<span class="ui-tool-row-icon">${icon}</span> <span class="ui-tool-row-name">${escapeHtml(toolName)}</span> <span class="ui-tool-status"></span>`;
+  currentToolRowRef.el = row;
+  requestAnimationFrame(() => row.addClass("visible"));
 }
 
 export function renderContent(compRef: { el: HTMLElement | null }, turnEl: HTMLElement, text: string): void {

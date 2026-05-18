@@ -200,7 +200,7 @@ const CSS_CONTENT = `
 /* ─── Chat Area ─── */
 .chat-area {
   flex: 1;
-  overflow: hidden;  /* 严格裁剪第4行 */
+  overflow-y: auto;
   padding: var(--space-md);
   display: flex;
   flex-direction: column;
@@ -423,44 +423,51 @@ const CSS_CONTENT = `
   flex-direction: row;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 0;
+  gap: 10px 4px;  /* 行间距加大，列间距 4px */
 }
 .ui-turn-status-slot {
-  display: none;
-  min-height: 18px;
+  height: 20px;  /* 固定高度，永远不跳动 */
+  line-height: 20px;
+  margin-top: 6px;
   font-size: 11px;
   color: var(--color-text-faint);
   font-family: var(--font-mono);
   padding: 2px 0;
 }
 .ui-turn-thinking-slot {
-  display: none;
-  margin-top: 4px;
-  padding: 10px 14px;
-  border-radius: var(--radius-sm);
-  background: linear-gradient(135deg,
-    rgba(184, 106, 76, 0.03) 0%,
-    var(--color-surface) 100%
-  );
-  border-left: 2px solid rgba(184, 106, 76, 0.3);
-  font-size: var(--text-xs);
-  line-height: 1.6;
-  color: var(--color-text-muted);
-  white-space: pre-wrap;
-  height: 78px;
+  margin-top: 6px;
+  visibility: hidden;
+  background: var(--color-surface);
+  border-left: 3px solid var(--color-accent);
+  border-radius: 4px;
+  height: 106px;
   overflow: hidden;
-  font-family: var(--font-mono);
   position: relative;
+  cursor: ns-resize;
 }
-.ui-turn-thinking-slot[data-active="true"]::after {
-  content: "";
-  display: inline-block;
-  width: 6px; height: 13px;
-  background: rgba(184, 106, 76, 0.7);
-  margin-left: 2px;
-  vertical-align: text-bottom;
-  animation: blink 0.8s infinite;
+.ui-turn-thinking-slot::before, .ui-turn-thinking-slot::after {
+  content: ''; position: absolute; left: 0; right: 0; height: 1px;
+  background: rgba(255, 255, 255, 0.08); z-index: 2; pointer-events: none;
 }
+.ui-turn-thinking-slot::before { top: 0; }
+.ui-turn-thinking-slot::after { bottom: 0; }
+.ui-turn-thinking-canvas {
+  position: absolute;
+  width: 100%;
+  left: 0;
+  padding: 15px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  justify-content: flex-end;
+  will-change: transform;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--color-text);
+  font-family: var(--font-mono);
+}
+.ui-turn-thinking-canvas .log-line { font-size: 11px; line-height: 1.5; color: var(--color-text); opacity: 0.8; }
 .ui-stream-status-spinner { display: inline-flex; align-items: center; margin-right: 4px; }
 .ui-stream-status-spinner svg { width: 12px; height: 12px; }
 .ui-stream-status-word { color: var(--color-text-muted); }
@@ -494,93 +501,78 @@ const CSS_CONTENT = `
   max-width: calc(25% - 6px);
   min-width: 0;
   opacity: 0;
-  transform: translateX(-10px) skewX(-10deg);
-  animation: node-enter 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.2) forwards;
-  animation-delay: var(--delay, 0s);
+  transform: translateY(5px);
+  transition: all 0.3s ease;
 }
+.ui-tool-row.node.visible { opacity: 1; transform: translateY(0); }
 /* 节点文本截断 */
 .ui-tool-row.node .ui-tool-row-name { font-weight: 600; color: inherit; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ui-tool-row.node .ui-tool-row-params { display: none; }
 .ui-tool-row.node .ui-tool-row-icon { width: 12px; height: 12px; flex-shrink: 0; }
 .ui-tool-row.node .ui-tool-status { margin-left: 2px; flex-shrink: 0; }
 
-/* 扫描光效 */
-.ui-tool-row.node::after {
+/* ═══ 动效 ═══ */
+/* node-enter 移除，改为 .visible class + transition */
+
+/* ── 连线：呼吸流光 + 数据流向粒子 ── */
+.tool-connector {
+  width: 0; height: 2px;
+  background: rgba(184, 106, 76, 0.35);
+  margin: 0 4px;
+  position: relative;
+  transition: width 0.3s ease;
+}
+/* 呼吸流光动画：周期和延迟由 JS 内联随机设置 */
+.tool-connector.active {
+  width: 22px;
+  animation: line-breathe var(--breathe-dur, 4s) ease-in-out var(--breathe-del, 0s) infinite;
+}
+/* 流动光点：从左到右 + 拖尾感 */
+.tool-connector.active::after {
   content: '';
   position: absolute;
-  top: 0; left: -100%; width: 50%; height: 100%;
-  background: linear-gradient(90deg, transparent, rgba(184, 106, 76, 0.35), transparent);
-  transform: skewX(-20deg);
-  animation: node-scan 0.6s ease-out forwards;
-  animation-delay: calc(var(--delay, 0s) + 0.1s);
+  top: 50%; transform: translateY(-50%);
+  width: 8px; height: 3px;
+  border-radius: 2px;
+  background: #B86A4C;
+  box-shadow:
+    0 0 4px #B86A4C,
+    0 0 10px rgba(184, 106, 76, 0.8),
+    -4px 0 6px rgba(184, 106, 76, 0.4);
+  animation: flow-particle 0.7s ease-in-out infinite;
 }
-
-/* ═══ 两种动效 ═══ */
-@keyframes node-enter {
-  0%   { opacity: 0; transform: translateX(-15px) skewX(-15deg); border-color: #B86A4C; }
-  70%  { opacity: 1; transform: translateX(2px) skewX(5deg); border-color: #B86A4C; }
-  100% { opacity: 1; transform: translateX(0) skewX(0); }
+@keyframes flow-particle {
+  0%   { left: -8px; opacity: 1; }
+  100% { left: calc(100% + 8px); opacity: 0; }
 }
-.ui-tool-row.node.reuse {
-  animation: node-reuse 0.35s ease-out forwards;
-  animation-delay: 0s;
-}
-@keyframes node-reuse {
-  0%   { box-shadow: 0 0 0 rgba(184, 106, 76, 0); }
-  50%  { box-shadow: 0 0 12px rgba(184, 106, 76, 0.5); border-color: #B86A4C; }
-  100% { box-shadow: 0 0 0 rgba(184, 106, 76, 0); }
-}
-
-/* ── 连线与锚点 ── */
-.tool-connector {
-  display: flex; align-items: center; position: relative;
-  width: 20px; height: 12px; flex-shrink: 0;
-  opacity: 0;
-  animation: fade-in 0.01s forwards;
-  animation-delay: var(--delay, 0s);
-}
-.conn-line {
-  height: 1px; background: var(--color-border); width: 0;
-  animation: grow-line 0.2s linear forwards;
-  animation-delay: calc(var(--delay, 0s) - 0.1s);
-}
-.conn-photon {
-  position: absolute; left: 0; top: 50%; transform: translateY(-50%);
-  width: 6px; height: 2px; background: var(--color-accent);
-  box-shadow: 0 0 6px var(--color-accent); opacity: 0;
-  animation: photon-shoot 0.3s linear forwards;
-  animation-delay: calc(var(--delay, 0s) - 0.1s);
-}
-.conn-dot {
-  width: 4px; height: 4px; background: var(--color-border);
-  position: absolute; right: 0;
-  transform: rotate(45deg) scale(0);
-  animation: pop-dot 0.2s forwards;
-  animation-delay: calc(var(--delay, 0s) + 0.1s);
+@keyframes line-breathe {
+  0%, 100% { opacity: 0.25; background: rgba(184, 106, 76, 0.15); }
+  50%      { opacity: 1;    background: rgba(184, 106, 76, 0.7); }
 }
 
 /* ── 状态覆盖 ── */
 .ui-tool-row.node.success {
-  animation: node-enter 0.4s forwards, color-success 0.3s forwards;
-  animation-delay: var(--delay, 0s), calc(var(--delay, 0s) + 0.4s);
+  color: var(--color-text);
+  border-color: rgba(106, 154, 114, 0.3);
 }
 .ui-tool-row.node.success .ui-tool-row-icon svg { color: var(--color-success); }
 .ui-tool-row.node.error {
-  animation: node-enter 0.4s forwards, color-error 0.4s forwards;
-  animation-delay: var(--delay, 0s), calc(var(--delay, 0s) + 0.4s);
+  color: var(--color-text);
+  border-color: var(--color-error);
+  animation: glitch-burst 0.12s ease-in-out 2;
 }
 .ui-tool-row.node.error .ui-tool-row-icon svg { color: var(--color-error); }
 .ui-tool-row.node.processing {
   color: #B86A4C;
-  border-color: rgba(184, 106, 76, 0.5);
-  background: rgba(184, 106, 76, 0.04);
-  animation: node-enter 0.4s forwards, pulse-copper 1.5s infinite alternate;
-  animation-delay: var(--delay, 0s), calc(var(--delay, 0s) + 0.4s);
+  border-color: #B86A4C;
 }
-.ui-tool-row.node.processing .cursor {
-  display: inline-block; width: 5px; height: 12px;
-  background: #B86A4C; margin-left: 3px;
-  animation: blink 0.8s infinite; flex-shrink: 0;
+.ui-tool-row.node.processing::after {
+  content: '';
+  display: inline-block;
+  width: 6px; height: 12px;
+  background: #B86A4C;
+  margin-left: 6px;
+  animation: blink 0.8s step-end infinite;
 }
 
 /* ── 已完成（不消失） ── */
@@ -594,21 +586,10 @@ const CSS_CONTENT = `
 .ui-tool-row.ui-tool-row-done .ui-tool-status svg { width: 10px; height: 10px; }
 
 /* ── 所有关键帧 ── */
-@keyframes node-scan { 0% { left: -100%; } 100% { left: 200%; } }
-@keyframes grow-line { to { width: 100%; } }
-@keyframes photon-shoot { 0% { left: 0; opacity: 1; } 80% { opacity: 1; } 100% { left: 100%; opacity: 0; } }
-@keyframes pop-dot {
-  0% { transform: rotate(45deg) scale(0); background: var(--color-accent); box-shadow: 0 0 6px var(--color-accent); }
-  100% { transform: rotate(45deg) scale(1); background: var(--color-border); box-shadow: none; }
+@keyframes glitch-burst {
+  0%, 100% { transform: translateX(0); }
+  50% { transform: translateX(-3px); background: rgba(190, 88, 83, 0.3); }
 }
-@keyframes color-success { to { color: var(--color-text); border-color: rgba(106, 154, 114, 0.35); background: rgba(106, 154, 114, 0.04); } }
-@keyframes color-error {
-  0% { transform: translateX(0); } 20% { transform: translateX(-3px); border-color: var(--color-error); }
-  40% { transform: translateX(3px); } 60% { transform: translateX(-2px); }
-  80% { transform: translateX(2px); }
-  100% { transform: translateX(0); color: var(--color-text); border-color: rgba(190, 88, 83, 0.35); background: rgba(190, 88, 83, 0.04); }
-}
-@keyframes pulse-copper { to { box-shadow: 0 0 10px rgba(184, 106, 76, 0.12); border-color: #B86A4C; } }
 @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
 @keyframes fade-in { to { opacity: 1; } }
 
@@ -1147,7 +1128,7 @@ const CSS_CONTENT = `
 /* ─── Messages Container (legacy compat) ─── */
 .ui-mode-messages {
   flex: 1;
-  overflow: hidden;  /* 严格裁剪第4行 */
+  overflow-y: auto;
   padding: var(--space-lg);
   display: flex;
   flex-direction: column;
@@ -1415,19 +1396,6 @@ const CSS_CONTENT = `
   font-size: var(--text-xs);
   color: var(--color-text-muted);
   animation: slide-up 0.2s ease;
-}
-
-.ui-stream-status-spinner {
-  display: flex;
-  align-items: center;
-  animation: ui-spin 2s linear infinite;
-  opacity: 0.5;
-}
-
-.ui-stream-status-spinner svg {
-  width: 12px;
-  height: 12px;
-  display: block;
 }
 
 .ui-stream-status-word {
