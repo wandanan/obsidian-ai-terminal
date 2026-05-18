@@ -302,6 +302,9 @@ function createConnector(container: HTMLElement): void {
   setTimeout(() => conn.addClass("active"), 50);
 }
 
+// O(1) 工具名 → 节点映射，避免每 delta 扫描子节点
+const _toolNodeMap = new WeakMap<HTMLElement, Map<string, HTMLElement>>();
+
 export function renderToolCall(
   chainEl: HTMLElement,
   toolName: string,
@@ -312,21 +315,11 @@ export function renderToolCall(
     chainEl.addClass("tool-chain");
   }
 
-  // 扫描链中所有子节点，同名工具回收复用
-  const children = chainEl.children;
-  let existingNode: HTMLElement | null = null;
-  let nodeCount = 0;
-  for (let i = 0; i < children.length; i++) {
-    const child = children[i] as HTMLElement;
-    if (child.classList.contains("ui-tool-row") && child.classList.contains("node")) {
-      nodeCount++;
-      if (child.getAttribute("data-tool-name") === toolName) {
-        existingNode = child;
-        break;
-      }
-    }
-  }
-  if (existingNode) {
+  let map = _toolNodeMap.get(chainEl);
+  if (!map) { map = new Map(); _toolNodeMap.set(chainEl, map); }
+
+  const existingNode = map.get(toolName);
+  if (existingNode && existingNode.isConnected) {
     existingNode.removeClass("ui-tool-row-done");
     existingNode.addClass("processing");
     const status = existingNode.querySelector(".ui-tool-status");
@@ -336,11 +329,12 @@ export function renderToolCall(
   }
 
   // 新工具入链：连接器 + 节点
-  if (nodeCount > 0) {
+  if (map.size > 0) {
     createConnector(chainEl);
   }
   const row = chainEl.createDiv({ cls: "ui-tool-row node processing" });
   row.setAttribute("data-tool-name", toolName);
+  map.set(toolName, row);
   const icon = getToolIcon(toolName);
   row.innerHTML = `<span class="ui-tool-row-icon">${icon}</span> <span class="ui-tool-row-name">${escapeHtml(toolName)}</span> <span class="ui-tool-status"></span>`;
   currentToolRowRef.el = row;

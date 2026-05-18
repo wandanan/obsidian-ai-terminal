@@ -38,8 +38,8 @@ export class DirSuggestModal extends FuzzySuggestModal<string> {
           items.push(join(this.currentCwd, entry.name));
         }
       }
-    } catch {
-      // ignore read errors
+    } catch (err) {
+      console.error("[DirSuggestModal] readdirSync failed:", this.currentCwd, err);
     }
 
     return items;

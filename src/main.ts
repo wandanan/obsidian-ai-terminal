@@ -113,6 +113,14 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
 
     // Add settings tab
     this.addSettingTab(new AISettingTab(this.app, this));
+
+    // 默认加载 UI 模式（延迟避免热重载时视图冲突）
+    this.app.workspace.onLayoutReady(() => {
+      setTimeout(() => {
+        this.captureInitialCwd();
+        this.activateUIView();
+      }, 300);
+    });
   }
 
   private createUIModeView(leaf: WorkspaceLeaf): UIModeView {

@@ -68,6 +68,7 @@ export function renderMarkdown(text: string): string {
   html = html.replace(/`([^`]+)`/g, "<code class=\"md-inline-code\">$1</code>");
 
   // 标题
+  html = html.replace(/^#### (.+)$/gm, '<div class="md-h4">$1</div>');
   html = html.replace(/^### (.+)$/gm, '<div class="md-h3">$1</div>');
   html = html.replace(/^## (.+)$/gm, '<div class="md-h2">$1</div>');
   html = html.replace(/^# (.+)$/gm, '<div class="md-h1">$1</div>');
@@ -84,7 +85,8 @@ export function renderMarkdown(text: string): string {
   html = html.replace(/^(\s*)[-*·•] \[x\] (.+)$/gm, '<div class="md-list-item"><span class="md-task-box md-task-checked"></span> $2</div>');
 
   // 无序列表（支持标准 - / * 以及 Claude 常用的 · / •）
-  html = html.replace(/^(\s*)[-*·•] (.+)$/gm, '<div class="md-list-item"><span class="md-list-bullet">&#8226;</span> $2</div>');
+  // 兼容无空格（•pipeline.py）和有空格（- text）两种格式
+  html = html.replace(/^(\s*)[-*·•]\s+(.+)$/gm, '<div class="md-list-item"><span class="md-list-bullet">&#8226;</span> $2</div>');
 
   // 有序列表（保留实际序号）
   html = html.replace(/^(\s*)(\d+)\. (.+)$/gm, '<div class="md-list-item"><span class="md-list-num">$2.</span> $3</div>');

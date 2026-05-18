@@ -21,7 +21,7 @@ import type {
 } from "./claude-types";
 import { loadStyles } from "./ui-styles";
 import { loadThemeTokens } from "./theme/tokens";
-import { svgSettings, svgSkills, svgWorkflow, svgMemory } from "./ui-icons";
+import { svgSettings, svgSkills, svgWorkflow } from "./ui-icons";
 import { TERMINAL_VIEW_TYPE } from "../terminal/terminal-view";
 import {
   addUserMessage,
@@ -55,14 +55,12 @@ import type { UISessionEntry } from "../core/session-registry";
 import { InputManager } from "./input/InputManager";
 import { SkillsPanel } from "./capabilities/SkillsPanel";
 import { WorkflowsPanel, DEFAULT_WORKFLOWS } from "./capabilities/WorkflowsPanel";
-import { MemoryPanel } from "./capabilities/MemoryPanel";
 import { NoteTypeDetector } from "./context/NoteTypeDetector";
 import { QuickActions } from "./context/QuickActions";
 import { ModelManager } from "./models/ModelManager";
 import type { ModelConfig } from "./models/ModelManager";
 import { ModelPanel, injectModelPanelStyles } from "./models/ModelPanel";
 import { SkillManager } from "./models/SkillManager";
-import { MemoryManager } from "./models/MemoryManager";
 export const UI_MODE_VIEW_TYPE = "ai-terminal-ui-mode";
 
 // ── Module-level message store (survives view recreation) ──
@@ -437,102 +435,6 @@ const TAB_BAR_CSS = `
   color: var(--color-text-muted);
   font-size: 12px;
 }
-.ai-terminal-ui-mode .ui-mode-commands-overlay {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 999;
-  background: transparent;
-}
-.ai-terminal-ui-mode .ui-mode-commands-panel {
-  position: absolute;
-  bottom: 48px;
-  left: 4px;
-  width: 320px;
-  max-height: 360px;
-  background: var(--color-bg);
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px rgba(0,0,0,0.15);
-  z-index: 1000;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.ai-terminal-ui-mode .ui-mode-commands-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--color-border);
-}
-.ai-terminal-ui-mode .ui-mode-commands-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--color-text);
-}
-.ai-terminal-ui-mode .ui-mode-commands-close {
-  padding: 2px 6px;
-  font-size: 16px;
-  border: none;
-  background: transparent;
-  color: var(--color-text-muted);
-  cursor: pointer;
-  border-radius: 4px;
-}
-.ai-terminal-ui-mode .ui-mode-commands-close:hover {
-  background: var(--color-surface-hover);
-  color: var(--color-text);
-}
-.ai-terminal-ui-mode .ui-mode-commands-search {
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--color-border);
-}
-.ai-terminal-ui-mode .ui-mode-commands-search input {
-  width: 100%;
-  padding: 6px 10px;
-  border-radius: 6px;
-  border: 1px solid var(--color-border);
-  background: var(--color-bg-alt);
-  color: var(--color-text);
-  font-size: 12px;
-  outline: none;
-  box-sizing: border-box;
-}
-.ai-terminal-ui-mode .ui-mode-commands-search input:focus {
-  border-color: var(--color-accent);
-}
-.ai-terminal-ui-mode .ui-mode-commands-list {
-  flex: 1;
-  overflow-y: auto;
-  max-height: 280px;
-}
-.ai-terminal-ui-mode .ui-mode-commands-item {
-  display: flex;
-  align-items: center;
-  padding: 8px 14px;
-  cursor: pointer;
-  border-bottom: 1px solid var(--color-border);
-  transition: background 0.1s ease;
-  gap: 10px;
-}
-.ai-terminal-ui-mode .ui-mode-commands-item:hover {
-  background: var(--color-surface-hover);
-}
-.ai-terminal-ui-mode .ui-mode-commands-item-name {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-text);
-  font-family: var(--font-monospace);
-}
-.ai-terminal-ui-mode .ui-mode-commands-empty {
-  padding: 24px;
-  text-align: center;
-  color: var(--color-text-muted);
-  font-size: 12px;
-}
 `;
 
 // ── UIModeView ──
@@ -548,10 +450,6 @@ export class UIModeView extends ItemView {
   private historyPanelEl: HTMLDivElement | null = null;
   private historyPanelOverlay: HTMLElement | null = null;
 
-  // Commands panel
-  private commandsPanelEl: HTMLDivElement | null = null;
-  private commandsPanelOverlay: HTMLElement | null = null;
-
   // Settings-backed data
   // DOM
   private tabBarEl!: HTMLDivElement;
@@ -564,14 +462,12 @@ export class UIModeView extends ItemView {
   private inputManager: InputManager | null = null;
   private skillsPanel: SkillsPanel | null = null;
   private workflowsPanel: WorkflowsPanel | null = null;
-  private memoryPanel: MemoryPanel | null = null;
   private noteTypeDetector: NoteTypeDetector | null = null;
   private quickActions: QuickActions | null = null;
   private contextSectionEl: HTMLDivElement | null = null;
   private skillsPopupEl: HTMLDivElement | null = null;
   private workflowsPopupEl: HTMLDivElement | null = null;
-  private memoryPopupEl: HTMLDivElement | null = null;
-  private activeCapPopup: 'skills' | 'workflows' | 'memory' | null = null;
+  private activeCapPopup: 'skills' | 'workflows' | null = null;
 
   // Model management
   private modelManager: ModelManager | null = null;
@@ -579,9 +475,7 @@ export class UIModeView extends ItemView {
   private activeModelConfig: ModelConfig | null = null;
   private modelIndicatorBtn: HTMLButtonElement | null = null;
 
-  // Skill & Memory management
   private skillManager: SkillManager | null = null;
-  private memoryManager: MemoryManager | null = null;
 
 
   constructor(leaf: WorkspaceLeaf, options: UIModeOptions) {
@@ -630,9 +524,8 @@ export class UIModeView extends ItemView {
     this.modelPanel = new ModelPanel();
     injectModelPanelStyles(doc);
 
-    // 2c. Initialize skill & memory management
+    // 2c. Initialize skill management
     this.skillManager = new SkillManager(homeDir, this.options.enabledSkills || []);
-    this.memoryManager = new MemoryManager(homeDir);
 
     // 3. TopBar (existing)
     this.renderTopBar();
@@ -697,7 +590,6 @@ export class UIModeView extends ItemView {
 
     // Close panels if open
     this.closeHistoryPanel();
-    this.closeCommandsPanel();
 
     // Cleanup new modules (C11)
     // Note: workspace event listener is auto-cleaned by registerEvent()
@@ -705,13 +597,11 @@ export class UIModeView extends ItemView {
     this.inputManager = null;
     this.skillsPanel = null;
     this.workflowsPanel = null;
-    this.memoryPanel = null;
     this.noteTypeDetector = null;
     this.quickActions = null;
     this.contextSectionEl = null;
     this.skillsPopupEl = null;
     this.workflowsPopupEl = null;
-    this.memoryPopupEl = null;
     this.activeCapPopup = null;
     this.modelManager = null;
     this.modelPanel?.close();
@@ -719,7 +609,6 @@ export class UIModeView extends ItemView {
     this.activeModelConfig = null;
     this.modelIndicatorBtn = null;
     this.skillManager = null;
-    this.memoryManager = null;
   }
 
   // ─── Tab Bar Rendering ───
@@ -750,7 +639,7 @@ export class UIModeView extends ItemView {
     const terminalBtn = switcher.createEl("button", { text: "终端", cls: "mode-btn" });
     terminalBtn.addEventListener("click", () => this.switchToTerminal());
 
-    // Actions: Model | History | Commands | workspace | theme | settings
+    // Actions: Model | History | workspace | theme | settings
     const actions = topBar.createDiv({ cls: "top-bar-actions" });
 
     // Model indicator button
@@ -764,12 +653,6 @@ export class UIModeView extends ItemView {
     historyBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>`;
     historyBtn.addEventListener("click", () => { this.toggleHistoryPanel().catch(console.error); });
 
-    // Commands button
-    const commandsBtn = actions.createEl("button", { cls: "icon-btn" });
-    commandsBtn.title = "命令列表";
-    commandsBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>`;
-    commandsBtn.addEventListener("click", () => { this.toggleCommandsPanel(); });
-
     // Workspace (cwd) button
     const cwdBtn = actions.createEl("button", { cls: "icon-btn" });
     cwdBtn.title = this.options.cwd || "workspace";
@@ -778,8 +661,10 @@ export class UIModeView extends ItemView {
     cwdBtn.addEventListener("click", () => {
       const adapter = this.app.vault.adapter;
       const vaultRoot = adapter instanceof FileSystemAdapter ? adapter.getBasePath() : "";
+      const activeTab = this.getActiveTab();
+      const cwd = activeTab?.cwd || this.options.cwd;
       const modal = new DirSuggestModal(
-        this.app, this.options.cwd, vaultRoot,
+        this.app, cwd, vaultRoot,
         (chosenPath: string) => { this.addUITab(chosenPath); }
       );
       modal.open();
@@ -899,34 +784,10 @@ export class UIModeView extends ItemView {
       if (this.activeCapPopup) this.toggleCapPopup(this.activeCapPopup);
     });
 
-    // Memory popup
-    this.memoryPopupEl = popupContainer.createDiv({ cls: 'cap-popup' });
-    this.memoryPanel = new MemoryPanel(this.memoryPopupEl);
-    this.memoryPanel.onAdd((label) => {
-      const activeTab = this.getActiveTab();
-      if (activeTab) {
-        activeTab.inputEl.value = `/memory add "${label}"`;
-        this.handleSend(activeTab);
-      }
-    });
-    this.memoryPanel.onRemove((id) => {
-      const entries = this.memoryManager?.listMemory() ?? [];
-      const entry = entries.find(m => m.id === id);
-      if (entry) {
-        const activeTab = this.getActiveTab();
-        if (activeTab) {
-          const label = entry.name || entry.label || entry.id;
-          activeTab.inputEl.value = `/memory remove "${label}"`;
-          this.handleSend(activeTab);
-        }
-      }
-    });
-
     // InputToolbar (capability panel trigger buttons)
     const toolbar = containerEl.createDiv({ cls: 'input-toolbar' });
     this.createToolBtn(toolbar, '技能', svgSkills(), 'skills');
     this.createToolBtn(toolbar, '工作流', svgWorkflow(), 'workflows');
-    this.createToolBtn(toolbar, '记忆', svgMemory(), 'memory');
 
     // InputManager (handles textarea, send, / and @ triggers)
     this.inputManager = new InputManager(containerEl, this.app, {
@@ -979,7 +840,7 @@ export class UIModeView extends ItemView {
     });
   }
 
-  private createToolBtn(parent: HTMLElement, label: string, icon: string, type: 'skills' | 'workflows' | 'memory'): void {
+  private createToolBtn(parent: HTMLElement, label: string, icon: string, type: 'skills' | 'workflows'): void {
     const btn = parent.createEl('button', { cls: 'tool-btn' });
     btn.setAttribute('data-type', type);
     btn.innerHTML = icon + ' ' + label;
@@ -991,11 +852,10 @@ export class UIModeView extends ItemView {
 
   // ─── Capability Popup Toggle (C11) ───
 
-  private toggleCapPopup(type: 'skills' | 'workflows' | 'memory'): void {
+  private toggleCapPopup(type: 'skills' | 'workflows'): void {
     const popups: Record<string, HTMLDivElement | null> = {
       skills: this.skillsPopupEl,
       workflows: this.workflowsPopupEl,
-      memory: this.memoryPopupEl,
     };
 
     // Close other popups
@@ -1021,7 +881,7 @@ export class UIModeView extends ItemView {
     }
   }
 
-  private renderCapPopupContent(type: 'skills' | 'workflows' | 'memory'): void {
+  private renderCapPopupContent(type: 'skills' | 'workflows'): void {
     switch (type) {
       case 'skills': {
         const skills = this.skillManager?.listSkills() ?? [];
@@ -1031,11 +891,6 @@ export class UIModeView extends ItemView {
       case 'workflows':
         this.workflowsPanel?.renderPopup(this.workflowsPopupEl!, DEFAULT_WORKFLOWS);
         break;
-      case 'memory': {
-        const memory = this.memoryManager?.listMemory() ?? [];
-        this.memoryPanel?.renderPopup(this.memoryPopupEl!, memory);
-        break;
-      }
     }
   }
 
@@ -1355,6 +1210,7 @@ export class UIModeView extends ItemView {
     const tab = this.tabs[idx];
 
     // Permanently dispose the SDK session and remove saved content
+    this.clearStatusTracking(tab);
     this.registry.dispose(id);
     savedTabsContent.delete(id);
 
@@ -1524,21 +1380,22 @@ export class UIModeView extends ItemView {
   // ─── Status Bar (per-tab) ───
 
   private startStatusTracking(tab: UITab): void {
-    this.clearStatusTracking(tab);
     // 仅首次开始计时，后续 agentic loop 复用累计时间
     if (!tab.messageStartTime) tab.messageStartTime = Date.now();
     tab.currentOutputTokens = 0;
     tab.isThinking = false;
-    tab.wordIndex = 0;
-    // 使用固定状态槽，初始显示静态单词
-    renderStatusWord(tab.turnSlots?.statusEl ?? null, true);
-    // 计时器每秒更新
-    tab.statusTimer = window.setInterval(() => this.updateStatusBar(tab), 1000);
-    // spinner 字符动画 80ms
-    tab.wordRotator = window.setInterval(() => {
-      tab.wordIndex = (tab.wordIndex + 1) % 8;
-      this.updateStatusBar(tab);
-    }, 80);
+    // 不停止已有 interval，无缝续跑
+    if (!tab.statusTimer) {
+      tab.statusTimer = window.setInterval(() => this.updateStatusBar(tab), 1000);
+    }
+    if (!tab.wordRotator) {
+      tab.wordIndex = 0;
+      renderStatusWord(tab.turnSlots?.statusEl ?? null, true);
+      tab.wordRotator = window.setInterval(() => {
+        tab.wordIndex = (tab.wordIndex + 1) % 8;
+        this.updateStatusBar(tab);
+      }, 80);
+    }
   }
 
   private updateStatusBar(tab: UITab): void {
@@ -2185,92 +2042,4 @@ export class UIModeView extends ItemView {
     this.addUITab(cwd, session.sessionId);
   }
 
-  // ─── Commands Panel — slash command discoverability ───
-
-  private toggleCommandsPanel(): void {
-    if (this.commandsPanelEl) {
-      this.closeCommandsPanel();
-    } else {
-      this.renderCommandsPanel();
-    }
-  }
-
-  private renderCommandsPanel(): void {
-    this.closeCommandsPanel();
-
-    const activeTab = this.activeTabId ? this.getTab(this.activeTabId) : null;
-    const commands = activeTab?.slashCommands ?? [];
-
-    // Overlay for outside-click detection
-    const overlay = this.contentEl.createDiv({ cls: "ui-mode-commands-overlay" });
-    overlay.addEventListener("click", () => this.closeCommandsPanel());
-    this.commandsPanelOverlay = overlay;
-
-    // Panel
-    const panel = this.contentEl.createDiv({ cls: "ui-mode-commands-panel" });
-    this.commandsPanelEl = panel;
-
-    // Header
-    const header = panel.createDiv({ cls: "ui-mode-commands-header" });
-    header.createSpan({ cls: "ui-mode-commands-title", text: "可用命令" });
-    const closeBtn = header.createEl("button", { cls: "ui-mode-commands-close", text: "×" });
-    closeBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      this.closeCommandsPanel();
-    });
-
-    if (commands.length === 0) {
-      const hint = !activeTab
-        ? "请先打开一个会话"
-        : "当前会话无可用命令（等待 AI 初始化...）";
-      panel.createDiv({ cls: "ui-mode-commands-empty", text: hint });
-      return;
-    }
-
-    // Search
-    const searchContainer = panel.createDiv({ cls: "ui-mode-commands-search" });
-    const searchInput = searchContainer.createEl("input", { type: "text", placeholder: "搜索命令..." });
-
-    // List
-    const listEl = panel.createDiv({ cls: "ui-mode-commands-list" });
-
-    const renderFiltered = (filter: string) => {
-      listEl.empty();
-      const filtered = filter
-        ? commands.filter((c) => c.toLowerCase().includes(filter.toLowerCase()))
-        : commands;
-
-      if (filtered.length === 0) {
-        listEl.createDiv({ cls: "ui-mode-commands-empty", text: "无匹配命令" });
-        return;
-      }
-      for (const cmd of filtered) {
-        const item = listEl.createDiv({ cls: "ui-mode-commands-item" });
-        item.createSpan({ cls: "ui-mode-commands-item-name", text: cmd });
-        item.addEventListener("click", () => {
-          if (this.inputManager) {
-            this.inputManager.inputElement.value = cmd + " ";
-            this.inputManager.focus();
-            this.inputManager.inputElement.dispatchEvent(new Event("input"));
-          }
-          this.closeCommandsPanel();
-        });
-      }
-    };
-
-    renderFiltered("");
-    searchInput.addEventListener("input", () => renderFiltered(searchInput.value));
-    searchInput.focus();
-  }
-
-  private closeCommandsPanel(): void {
-    if (this.commandsPanelOverlay) {
-      this.commandsPanelOverlay.remove();
-      this.commandsPanelOverlay = null;
-    }
-    if (this.commandsPanelEl) {
-      this.commandsPanelEl.remove();
-      this.commandsPanelEl = null;
-    }
-  }
 }
