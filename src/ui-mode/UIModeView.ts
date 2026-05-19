@@ -439,12 +439,16 @@ const TAB_BAR_CSS = `
 
 // ── UIModeView ──
 
+/** Build timestamp — updates on each build, used to verify code version in UI. */
+const BUILD_TS = "2026-05-19T13:15:00+08:00";
+
 export class UIModeView extends ItemView {
   private options: UIModeOptions;
   private registry: SessionRegistry;
   private tabs: UITab[] = [];
   private activeTabId: string | null = null;
   private tabCounter = 0;
+  private _heartbeat = 0;  // visible heartbeat counter, freezes when main thread blocks
 
   // History panel
   private historyPanelEl: HTMLDivElement | null = null;
@@ -477,6 +481,9 @@ export class UIModeView extends ItemView {
 
   private skillManager: SkillManager | null = null;
 
+  // rAF-batched render flush — prevents O(n²) full re-render on every delta
+  private _flushRafId = 0;
+  private _flushPendingTabs = new Set<string>();
 
   constructor(leaf: WorkspaceLeaf, options: UIModeOptions) {
     super(leaf);
@@ -499,6 +506,14 @@ export class UIModeView extends ItemView {
   // ─── Lifecycle ───
 
   async onOpen(): Promise<void> {
+    console.log("[ui-mode] BUILD_TS=" + BUILD_TS + " — verify this matches build time");
+
+    // Heartbeat: logs every 1s. If it stops, main thread is blocked.
+    const hid = setInterval(() => {
+      this._heartbeat++;
+      console.debug("[heartbeat]", this._heartbeat, new Date().toISOString());
+    }, 1000);
+    this.registerInterval(hid);
     const doc = this.contentEl.ownerDocument || document;
 
     // 1. Inject design tokens (idempotent)
@@ -661,11 +676,10 @@ export class UIModeView extends ItemView {
     cwdBtn.addEventListener("click", () => {
       const adapter = this.app.vault.adapter;
       const vaultRoot = adapter instanceof FileSystemAdapter ? adapter.getBasePath() : "";
-      const activeTab = this.getActiveTab();
-      const cwd = activeTab?.cwd || this.options.cwd;
       const modal = new DirSuggestModal(
-        this.app, cwd, vaultRoot,
-        (chosenPath: string) => { this.addUITab(chosenPath); }
+        this.app, vaultRoot,
+        (chosenPath: string) => { this.addUITab(chosenPath); },
+        this.registry.recentCwds
       );
       modal.open();
     });
@@ -690,6 +704,11 @@ export class UIModeView extends ItemView {
       (this.app as any).setting.open();
       (this.app as any).setting.openTabById("obsidian-ai-terminal");
     });
+
+    // Build version tag — visible proof of which build is loaded
+    const buildTag = topBar.createSpan({ cls: "build-ts-tag", text: BUILD_TS.slice(11, 19) });
+    buildTag.title = "Build: " + BUILD_TS;
+    buildTag.style.cssText = "font-size:9px;color:var(--text-faint);margin-left:8px;opacity:0.5";
   }
 
   private switchToTerminal(): void {
@@ -1377,6 +1396,41 @@ export class UIModeView extends ItemView {
     this.inputManager?.focus();
   }
 
+  // ─── rAF-Batched Render Flush ───
+
+  /** Schedule text+thinking render flush for the given tab (rAF-throttled). */
+  private scheduleTabFlush(tabId: string): void {
+    this._flushPendingTabs.add(tabId);
+    if (!this._flushRafId) {
+      this._flushRafId = requestAnimationFrame(() => {
+        this._flushRafId = 0;
+        const ids = [...this._flushPendingTabs];
+        this._flushPendingTabs.clear();
+        for (const id of ids) {
+          const tab = this.getTab(id);
+          if (!tab || !tab.streamingState || !tab.currentTurnEl) continue;
+          // Flush text content FIRST (DOM writes) so the layout read in
+          // renderThinking below only forces reflow once, not twice.
+          if (tab.streamingState.textContent) {
+            renderContent(tab.compContentRef, tab.currentTurnEl, tab.streamingState.textContent);
+          }
+          // Flush thinking SECOND (reads offsetHeight/scrollHeight → layout)
+          const thinkingBody = tab.turnSlots?.thinkingBodyEl ?? null;
+          if (thinkingBody && tab.streamingState.thinkingContent) {
+            renderThinking(tab.currentTurnEl, thinkingBody, tab.streamingState.thinkingContent);
+          }
+        }
+      });
+    }
+  }
+
+  /** Force an immediate content render for the given tab (used on message_stop). */
+  private flushTabContent(tab: UITab): void {
+    this._flushPendingTabs.delete(tab.id);
+    if (!tab.streamingState || !tab.currentTurnEl) return;
+    renderContent(tab.compContentRef, tab.currentTurnEl, tab.streamingState.textContent);
+  }
+
   // ─── Status Bar (per-tab) ───
 
   private startStatusTracking(tab: UITab): void {
@@ -1447,6 +1501,7 @@ export class UIModeView extends ItemView {
     const e = event.event;
     switch (e.type) {
       case "message_start": {
+        this._flushPendingTabs.delete(tabId);
         removeWaitingIndicator(tab.messagesEl);
         tab.streamingState = {
           textContent: "",
@@ -1490,19 +1545,15 @@ export class UIModeView extends ItemView {
         if ("type" in delta) {
           if (delta.type === "text_delta") {
             tab.streamingState.textContent += delta.text;
-            renderContent(
-              tab.compContentRef,
-              tab.currentTurnEl!,
-              tab.streamingState.textContent,
-            );
+            this.scheduleTabFlush(tab.id);
             tab.isThinking = false;
             this.updateStatusBar(tab);
             scrollToBottom(tab.messagesEl);
           } else if (delta.type === "thinking_delta") {
             tab.streamingState.thinkingContent += delta.thinking;
             const bodyEl = tab.turnSlots?.thinkingBodyEl ?? null;
-            renderThinking(tab.currentTurnEl!, bodyEl, tab.streamingState.thinkingContent);
             setThinkingActive(bodyEl, true);
+            this.scheduleTabFlush(tab.id);
             tab.isThinking = true;
             this.updateStatusBar(tab);
             scrollToBottom(tab.messagesEl);
@@ -1548,7 +1599,23 @@ export class UIModeView extends ItemView {
       case "message_stop": {
         // 保留 spinner + 计时器持续运行
         setThinkingActive(tab.turnSlots?.thinkingBodyEl ?? null, false);
+        // Defer final content render out of the for-await critical path
+        // so the event loop can process paints/input between messages.
+        const finalText = tab.streamingState?.textContent;
+        const finalThinking = tab.streamingState?.thinkingContent;
         tab.streamingState = null;
+        if (finalText || finalThinking) {
+          const thinkingBody = tab.turnSlots?.thinkingBodyEl ?? null;
+          setTimeout(() => {
+            if (!tab.currentTurnEl) return;
+            if (finalThinking) {
+              renderThinking(tab.currentTurnEl!, thinkingBody, finalThinking);
+            }
+            if (finalText) {
+              renderContent(tab.compContentRef, tab.currentTurnEl!, finalText);
+            }
+          }, 0);
+        }
         break;
       }
     }
@@ -1737,6 +1804,16 @@ export class UIModeView extends ItemView {
       addSystemMessage(tab.messagesEl, `会话结束: ${event.subtype}`);
     }
     finalizeAITurn(tab.currentTurnEl);
+    // Cap DOM size: remove oldest AI turns when >15 to keep layout calc fast.
+    // Each turn is 50-200 DOM nodes; 15 turns × 200 = 3000 nodes, layout <10ms.
+    // Without this, a long conversation can reach 10000+ nodes → 118ms forced reflows.
+    const MAX_TURNS = 15;
+    const turnEls = tab.messagesEl.querySelectorAll('.ui-ai-turn');
+    if (turnEls.length > MAX_TURNS) {
+      for (let i = 0; i < turnEls.length - MAX_TURNS; i++) {
+        turnEls[i].remove();
+      }
+    }
     setThinkingScrollable(tab.turnSlots?.thinkingBodyEl ?? null, true);
     const cost = event.total_cost_usd;
     if (cost > 0) {

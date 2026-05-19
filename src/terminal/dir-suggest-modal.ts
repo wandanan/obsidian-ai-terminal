@@ -2,61 +2,54 @@ import { App, FuzzySuggestModal } from "obsidian";
 import { readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 
-const VAULT_ROOT_SENTINEL = "__VAULT_ROOT__";
-
 export class DirSuggestModal extends FuzzySuggestModal<string> {
-  private readonly currentCwd: string;
   private readonly vaultRoot: string;
+  private readonly recentCwds: string[];
   private readonly onChooseDir: (path: string) => void;
 
   constructor(
     app: App,
-    currentCwd: string,
     vaultRoot: string,
-    onChooseDir: (path: string) => void
+    onChooseDir: (path: string) => void,
+    recentCwds: string[] = []
   ) {
     super(app);
-    this.currentCwd = currentCwd;
     this.vaultRoot = vaultRoot;
+    this.recentCwds = (recentCwds || []).filter(p => p && p !== vaultRoot);
     this.onChooseDir = onChooseDir;
-    this.setPlaceholder("Select a directory…");
-    this.setTitle("Terminal working directory");
+    this.setPlaceholder("Select a workspace directory…");
+    this.setTitle("Workspace Directory");
   }
 
   getItems(): string[] {
     const items: string[] = [];
 
-    // Always offer vault root
-    if (this.currentCwd !== this.vaultRoot) {
-      items.push(VAULT_ROOT_SENTINEL);
+    // Recent cwds at top
+    for (const dir of this.recentCwds) {
+      if (items.indexOf(dir) === -1) items.push(dir);
     }
 
+    // Vault root subdirectories
     try {
-      const entries = readdirSync(this.currentCwd, { withFileTypes: true });
+      const entries = readdirSync(this.vaultRoot, { withFileTypes: true });
       for (const entry of entries) {
         if (entry.isDirectory()) {
-          items.push(join(this.currentCwd, entry.name));
+          items.push(join(this.vaultRoot, entry.name));
         }
       }
     } catch (err) {
-      console.error("[DirSuggestModal] readdirSync failed:", this.currentCwd, err);
+      console.error("[DirSuggestModal] readdirSync failed:", this.vaultRoot, err);
     }
 
     return items;
   }
 
   getItemText(item: string): string {
-    if (item === VAULT_ROOT_SENTINEL) {
-      return `\u2191 Vault Root (${basename(this.vaultRoot)})`;
-    }
-    return basename(item);
+    const prefix = this.recentCwds.indexOf(item) !== -1 ? '★ ' : '';
+    return `${prefix}${basename(item)}`;
   }
 
   onChooseItem(item: string, _evt: MouseEvent | KeyboardEvent): void {
-    if (item === VAULT_ROOT_SENTINEL) {
-      this.onChooseDir(this.vaultRoot);
-    } else {
-      this.onChooseDir(item);
-    }
+    this.onChooseDir(item);
   }
 }

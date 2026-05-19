@@ -54,6 +54,11 @@ export class SessionRegistry {
   private lastActiveTerminalId: string | null = null;
   private lastActiveUIId: string | null = null;
 
+  /** 外部回调：cwd 使用时通知监听者 */
+  onCwdChange: ((cwd: string) => void) | null = null;
+  /** 最近 cwd 历史（插件写入，共 3 个） */
+  recentCwds: string[] = [];
+
   private constructor() {}
 
   static getInstance(): SessionRegistry {
@@ -144,6 +149,7 @@ export class SessionRegistry {
     this.terminalSessions.set(id, entry);
     this.detachedIds.delete(id);
     this.lastActiveTerminalId = id;
+    this.onCwdChange?.(cwd);
 
     return entry;
   }
@@ -177,6 +183,7 @@ export class SessionRegistry {
     this.uiSessions.set(id, entry);
     this.detachedIds.delete(id);
     this.lastActiveUIId = id;
+    this.onCwdChange?.(cwd);
 
     return entry;
   }

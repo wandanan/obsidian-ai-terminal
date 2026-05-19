@@ -38,7 +38,6 @@ const CSS_CONTENT = `
   font-size: var(--text-base);
   color: var(--color-text);
 }
-
 /* ─── Top Bar ─── */
 .ai-terminal-ui-mode .top-bar {
   display: flex;
@@ -443,14 +442,10 @@ const CSS_CONTENT = `
   overflow: hidden;
   position: relative;
   cursor: ns-resize;
+  box-shadow:
+    inset 0 10px 14px -8px rgba(0,0,0,0.45),
+    inset 0 -10px 14px -8px rgba(0,0,0,0.45);
 }
-.ai-terminal-ui-mode .ui-turn-thinking-slot::before,
-.ai-terminal-ui-mode .ui-turn-thinking-slot::after {
-  content: ''; position: absolute; left: 0; right: 0; height: 1px;
-  background: var(--color-border-strong); z-index: 2; pointer-events: none;
-}
-.ai-terminal-ui-mode .ui-turn-thinking-slot::before { top: 0; }
-.ai-terminal-ui-mode .ui-turn-thinking-slot::after { bottom: 0; }
 .ai-terminal-ui-mode .ui-turn-thinking-canvas {
   position: absolute;
   width: 100%;
@@ -1123,7 +1118,6 @@ const CSS_CONTENT = `
   opacity: 0.9;
   transform: translateY(-1px);
 }
-
 
 /* ─── Status indicator (shared) ─── */
 .ai-terminal-ui-mode .ui-status-connected {

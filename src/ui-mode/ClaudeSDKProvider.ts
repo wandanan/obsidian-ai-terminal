@@ -405,8 +405,22 @@ export class ClaudeSDKProvider {
 
   private async runLoop(): Promise<void> {
     if (!this.queryHandle) return;
+    let lastYield = performance.now();
     for await (const msg of this.queryHandle) {
+      const t0 = performance.now();
       this.dispatchMessage(msg);
+      const elapsed = performance.now() - t0;
+      if (elapsed > 8) {
+        console.warn(`[sdk-provider] HEAVY msg type="${msg.type}" subtype="${(msg as any).subtype || '-'}" elapsed=${elapsed.toFixed(1)}ms`);
+      }
+      // Time-based yield: let the browser paint/process input every ~16ms.
+      // During normal streaming (fast messages) we process many before yielding.
+      // During heavy bursts (tool results, large events) we yield more often.
+      const now = performance.now();
+      if (now - lastYield > 16) {
+        lastYield = now;
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
     }
     console.log("[sdk-provider] query loop ended");
     this.isRunning = false;

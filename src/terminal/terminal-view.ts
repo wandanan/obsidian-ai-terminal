@@ -527,11 +527,9 @@ export class TerminalView extends ItemView {
 
   private openDirPicker(): void {
     const tab = this.getActiveTab();
-    const currentCwd = tab?.cwd || this.vaultRoot;
 
     const modal = new DirSuggestModal(
       this.app,
-      currentCwd,
       this.vaultRoot,
       (chosenPath: string) => {
         if (tab) {
@@ -551,7 +549,8 @@ export class TerminalView extends ItemView {
         } else {
           this.addTerminal(chosenPath);
         }
-      }
+      },
+      this.registry.recentCwds
     );
     modal.open();
   }

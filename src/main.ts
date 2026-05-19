@@ -25,6 +25,11 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
     // Load settings
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
 
+    // Wire cwd tracking after settings are loaded
+    const registry = SessionRegistry.getInstance();
+    registry.onCwdChange = (cwd) => this.recordRecentCwd(cwd);
+    registry.recentCwds = this.settings.recentCwds || [];
+
     try {
       assertDesktopOnly();
     } catch (error) {
@@ -124,7 +129,7 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
   }
 
   private createUIModeView(leaf: WorkspaceLeaf): UIModeView {
-    const cwd = this.settings.uiCwd || this.getVaultPath();
+    const cwd = this.settings.uiCwd || this.settings.recentCwds[0] || this.getVaultPath();
     return new UIModeView(leaf, {
       toolName: this.settings.preferredTool,
       cwd: cwd,
@@ -146,6 +151,17 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
     });
   }
 
+  /** 记录最近使用的 cwd（最多 3 个，去重去空，最近在先） */
+  recordRecentCwd(cwd: string): void {
+    if (!cwd) return;
+    this.settings.recentCwds = [
+      cwd,
+      ...this.settings.recentCwds.filter(p => p && p !== cwd),
+    ].slice(0, 3);
+    SessionRegistry.getInstance().recentCwds = this.settings.recentCwds;
+    this.saveSettings();
+  }
+
   private getVaultPath(): string {
     const adapter = this.app.vault.adapter;
     if (adapter instanceof FileSystemAdapter) {
@@ -161,11 +177,13 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
   }
 
   private async activateTerminalView(): Promise<void> {
-    // First-time terminal cwd initialization
+    // 初次初始化或从最近 cwd 恢复
     if (!this.settings.terminalCwd) {
-      this.settings.terminalCwd = this.initialCwd || this.getVaultPath();
+      this.settings.terminalCwd = this.settings.recentCwds[0] || this.initialCwd || this.getVaultPath();
       await this.saveSettings();
     }
+    // 记录此 cwd 到最近列表
+    this.recordRecentCwd(this.settings.terminalCwd);
 
     const existingLeaf = this.app.workspace.getLeavesOfType(TERMINAL_VIEW_TYPE)[0];
     if (existingLeaf) {
@@ -179,11 +197,13 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
   }
 
   private async activateUIView(): Promise<void> {
-    // First-time UI mode cwd initialization
+    // 初次初始化或从最近 cwd 恢复
     if (!this.settings.uiCwd) {
-      this.settings.uiCwd = this.initialCwd || this.getVaultPath();
+      this.settings.uiCwd = this.settings.recentCwds[0] || this.initialCwd || this.getVaultPath();
       await this.saveSettings();
     }
+    // 记录此 cwd 到最近列表
+    this.recordRecentCwd(this.settings.uiCwd);
 
     const existingLeaf = this.app.workspace.getLeavesOfType(UI_MODE_VIEW_TYPE)[0];
     if (existingLeaf) {

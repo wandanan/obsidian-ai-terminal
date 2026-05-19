@@ -176,7 +176,7 @@ function ensureLerpLoop(canvas: HTMLElement): void {
       s.raf = requestAnimationFrame(tick);
     } else {
       s.y = effective;
-      s.raf = requestAnimationFrame(tick);  // 永不停止
+      s.raf = 0;  // stop when converged, restarts on next content push
     }
   }
   st.raf = requestAnimationFrame(tick);
@@ -422,12 +422,19 @@ const autoScrollEnabled = new WeakMap<HTMLElement, boolean>();
 const scrollListenersBound = new WeakSet<HTMLElement>();
 const SCROLL_THRESHOLD = 80; // px from bottom to consider "at bottom"
 
+const _lastScrollCheck = new WeakMap<HTMLElement, number>();
+
 /** Bind a scroll listener so we know when the user has scrolled up */
 function ensureScrollListener(messagesContainer: HTMLElement): void {
   if (scrollListenersBound.has(messagesContainer)) return;
   scrollListenersBound.add(messagesContainer);
   autoScrollEnabled.set(messagesContainer, true);
   messagesContainer.addEventListener('scroll', () => {
+    // Throttle: layout reads (scrollHeight/clientHeight) are expensive on large DOM
+    const now = performance.now();
+    const last = _lastScrollCheck.get(messagesContainer) || 0;
+    if (now - last < 150) return;
+    _lastScrollCheck.set(messagesContainer, now);
     const el = messagesContainer;
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < SCROLL_THRESHOLD;
     autoScrollEnabled.set(el, atBottom);

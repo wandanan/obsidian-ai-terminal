@@ -23,6 +23,7 @@ export interface AIPluginSettings {
   activeModelName: string;
   enabledSkills: string[];
   systemRules: string;
+  recentCwds: string[];
 }
 
 export const DEFAULT_SETTINGS: AIPluginSettings = {
@@ -34,6 +35,7 @@ export const DEFAULT_SETTINGS: AIPluginSettings = {
   activeModelName: '',
   enabledSkills: [],
   systemRules: '',
+  recentCwds: [],
 };
 
 export class AISettingTab extends PluginSettingTab {
