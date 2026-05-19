@@ -6,10 +6,6 @@ import { FileSystemAdapter, ItemView, WorkspaceLeaf, MarkdownView } from "obsidi
 import { isPermissionError } from "../utils";
 import { ClaudeSDKProvider } from "./ClaudeSDKProvider";
 import { DirSuggestModal } from "../terminal/dir-suggest-modal";
-import {
-  listSessions,
-  type SDKSessionInfo,
-} from "@anthropic-ai/claude-agent-sdk";
 import type {
   StreamEvent,
   AssistantEvent,
@@ -61,90 +57,19 @@ import { ModelManager } from "./models/ModelManager";
 import type { ModelConfig } from "./models/ModelManager";
 import { ModelPanel, injectModelPanelStyles } from "./models/ModelPanel";
 import { SkillManager } from "./models/SkillManager";
-export const UI_MODE_VIEW_TYPE = "ai-terminal-ui-mode";
-
-// ── Module-level message store (survives view recreation) ──
-
-interface SavedTabContent {
-  messagesHtml: string;
-  inputValue: string;
-}
-
-const savedTabsContent = new Map<string, SavedTabContent>();
-
-// ── Interfaces ──
-
-interface UIModeOptions {
-  toolName: string;
-  cwd: string;
-  pluginDir: string;
-  onSwitchToTerminal: () => void;
-  registry: SessionRegistry;
-  permissionMode: 'manual' | 'auto';
-  activeModelName?: string;
-  onActiveModelChange?: (name: string) => void;
-  enabledSkills?: string[];
-  onSkillsChange?: (skills: string[]) => void;
-  systemRules?: string;
-}
-
-interface StreamingState {
-  textContent: string;
-  thinkingContent: string;
-  currentBlockIndex: number;
-  currentBlockType: "text" | "thinking" | "tool_use" | null;
-  toolName: string;
-  toolInput: string;
-}
-
-interface UITab {
-  id: string;
-  cwd: string;
-  client: ClaudeSDKProvider;
-
-  // Metadata
-  title: string;
-  firstMessage: string;
-  createdAt: number;
-  lastActivityAt: number;
-
-  // DOM
-  containerEl: HTMLDivElement;
-  messagesEl: HTMLDivElement;
-  inputEl: HTMLTextAreaElement;
-  sendBtn: HTMLButtonElement;
-  headerStatusEl: HTMLElement | null;
-  headerCwdEl: HTMLElement | null;
-  lastCost: string;
-
-  // Streaming state
-  streamingState: StreamingState | null;
-  turnCount: number;
-  isProcessing: boolean;
-  turnActive: boolean;
-  messageQueue: string[];
-  isComposing: boolean;
-  deniedTools: DeniedToolCall[];
-  slashCommands: string[];
-
-  // Component references — fixed 3-tier turn structure
-  currentTurnEl: HTMLElement | null;
-  turnSlots: TurnSlots | null;
-  currentToolRowEl: HTMLElement | null;  // currently active tool row in chain
-  compContentRef: { el: HTMLElement | null };  // final text content (not fixed height)
-
-  // Status bar
-  messageStartTime: number;
-  statusTimer: number | null;
-  currentOutputTokens: number;
-  isThinking: boolean;
-  wordRotator: number | null;
-  wordIndex: number;
-
-  // Tab UI
-  tabBtnEl: HTMLDivElement;
-  closeBtnEl: HTMLButtonElement;
-}
+import { HistoryPanel, injectHistoryPanelStyles } from "./HistoryPanel";
+import { startStatusTracking, updateStatusBar, clearStatusTracking } from "./StatusBar";
+import { RenderScheduler } from "./RenderScheduler";
+import { TurnLifecycle } from "./TurnLifecycle";
+import {
+  UI_MODE_VIEW_TYPE,
+  type UIModeOptions,
+  type UITab,
+  type StreamingState,
+  type SavedTabContent,
+  savedTabsContent,
+} from "./types";
+export { UI_MODE_VIEW_TYPE };
 
 // ── Tab Bar CSS (injected once) ──
 
@@ -283,158 +208,6 @@ const TAB_BAR_CSS = `
   font-family: inherit;
 }
 
-/* ═══ History Panel ═══ */
-.ai-terminal-ui-mode .ui-mode-history-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 999;
-  background: transparent;
-}
-.ai-terminal-ui-mode .ui-mode-history-panel {
-  position: absolute;
-  top: 36px;
-  left: 4px;
-  width: 360px;
-  max-height: 420px;
-  background: var(--color-bg);
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px rgba(0,0,0,0.15);
-  z-index: 1000;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.ai-terminal-ui-mode .ui-mode-history-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--color-border);
-}
-.ai-terminal-ui-mode .ui-mode-history-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--color-text);
-}
-.ai-terminal-ui-mode .ui-mode-history-close {
-  padding: 2px 6px;
-  font-size: 16px;
-  border: none;
-  background: transparent;
-  color: var(--color-text-muted);
-  cursor: pointer;
-  border-radius: 4px;
-}
-.ai-terminal-ui-mode .ui-mode-history-close:hover {
-  background: var(--color-surface-hover);
-  color: var(--color-text);
-}
-.ai-terminal-ui-mode .ui-mode-history-search {
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--color-border);
-}
-.ai-terminal-ui-mode .ui-mode-history-search input {
-  width: 100%;
-  padding: 6px 10px;
-  border-radius: 6px;
-  border: 1px solid var(--color-border);
-  background: var(--color-bg-alt);
-  color: var(--color-text);
-  font-size: 12px;
-  outline: none;
-  box-sizing: border-box;
-}
-.ai-terminal-ui-mode .ui-mode-history-search input:focus {
-  border-color: var(--color-accent);
-}
-.ai-terminal-ui-mode .ui-mode-history-list {
-  flex: 1;
-  overflow-y: auto;
-  max-height: 320px;
-}
-.ai-terminal-ui-mode .ui-mode-history-item {
-  display: flex;
-  align-items: flex-start;
-  padding: 10px 14px;
-  cursor: pointer;
-  border-bottom: 1px solid var(--color-border);
-  transition: background 0.1s ease;
-  gap: 10px;
-}
-.ai-terminal-ui-mode .ui-mode-history-item:hover {
-  background: var(--color-surface-hover);
-}
-.ai-terminal-ui-mode .ui-mode-history-item-icon {
-  font-size: 14px;
-  flex-shrink: 0;
-  margin-top: 2px;
-}
-.ai-terminal-ui-mode .ui-mode-history-item-body {
-  flex: 1;
-  min-width: 0;
-}
-.ai-terminal-ui-mode .ui-mode-history-item-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ai-terminal-ui-mode .ui-mode-history-item-meta {
-  font-size: 11px;
-  color: var(--color-text-muted);
-  margin-top: 2px;
-  display: flex;
-  gap: 8px;
-}
-.ai-terminal-ui-mode .ui-mode-history-item-cwd {
-  font-family: var(--font-monospace);
-  font-size: 10px;
-  color: var(--color-text-muted);
-  margin-top: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ai-terminal-ui-mode .ui-mode-history-item-preview {
-  font-size: 11px;
-  color: var(--color-text-muted);
-  margin-top: 4px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-style: italic;
-}
-.ai-terminal-ui-mode .ui-mode-history-item-delete {
-  padding: 2px 6px;
-  font-size: 14px;
-  border: none;
-  background: transparent;
-  color: var(--color-text-muted);
-  cursor: pointer;
-  border-radius: 4px;
-  flex-shrink: 0;
-  opacity: 0;
-  transition: opacity 0.1s ease;
-}
-.ai-terminal-ui-mode .ui-mode-history-item:hover .ui-mode-history-item-delete {
-  opacity: 1;
-}
-.ai-terminal-ui-mode .ui-mode-history-item-delete:hover {
-  background: var(--color-surface-hover);
-  color: var(--color-danger);
-}
-.ai-terminal-ui-mode .ui-mode-history-empty {
-  padding: 24px;
-  text-align: center;
-  color: var(--color-text-muted);
-  font-size: 12px;
-}
 `;
 
 // ── UIModeView ──
@@ -451,8 +224,7 @@ export class UIModeView extends ItemView {
   private _heartbeat = 0;  // visible heartbeat counter, freezes when main thread blocks
 
   // History panel
-  private historyPanelEl: HTMLDivElement | null = null;
-  private historyPanelOverlay: HTMLElement | null = null;
+  private historyPanel!: HistoryPanel;
 
   // Settings-backed data
   // DOM
@@ -481,9 +253,10 @@ export class UIModeView extends ItemView {
 
   private skillManager: SkillManager | null = null;
 
-  // rAF-batched render flush — prevents O(n²) full re-render on every delta
-  private _flushRafId = 0;
-  private _flushPendingTabs = new Set<string>();
+  // rAF-batched render flush
+  private renderScheduler!: RenderScheduler;
+  // Turn lifecycle (result/error/exit/idle)
+  private turnLifecycle!: TurnLifecycle;
 
   constructor(leaf: WorkspaceLeaf, options: UIModeOptions) {
     super(leaf);
@@ -538,9 +311,16 @@ export class UIModeView extends ItemView {
     this.modelManager = new ModelManager(homeDir);
     this.modelPanel = new ModelPanel();
     injectModelPanelStyles(doc);
+    injectHistoryPanelStyles(doc);
 
     // 2c. Initialize skill management
     this.skillManager = new SkillManager(homeDir, this.options.enabledSkills || []);
+
+    // 2d. History panel
+    this.historyPanel = new HistoryPanel(
+      this.contentEl, this.app, this.options.cwd,
+      (cwd, sid) => this.addUITab(cwd, sid),
+    );
 
     // 3. TopBar (existing)
     this.renderTopBar();
@@ -581,6 +361,19 @@ export class UIModeView extends ItemView {
       this.addUITab(this.options.cwd);
     }
 
+    // 6b. Render scheduler (needs getTab after tabs are set up)
+    this.renderScheduler = new RenderScheduler((id) => this.getTab(id));
+
+    // 6c. Turn lifecycle (result/error/exit handling)
+    this.turnLifecycle = new TurnLifecycle({
+      getTab: (id) => this.getTab(id),
+      updateSessionId: (tid, sid) => this.registry.updateUISessionId(tid, sid),
+      setSendEnabled: (enabled) => this.inputManager?.setSendEnabled(enabled),
+      updateSendBtnState: (tab) => this.updateSendBtnState(tab),
+      removeConnectedSignal: () => this.topBarSignalDotEl?.removeClass("connected"),
+      drainMessageQueue: (tab) => this.drainMessageQueue(tab),
+    });
+
     // 7. InputZone (new — view-level input with /, @, and capability popups)
     this.renderInputZone();
 
@@ -604,7 +397,7 @@ export class UIModeView extends ItemView {
     this.activeTabId = null;
 
     // Close panels if open
-    this.closeHistoryPanel();
+    this.historyPanel.close();
 
     // Cleanup new modules (C11)
     // Note: workspace event listener is auto-cleaned by registerEvent()
@@ -666,7 +459,7 @@ export class UIModeView extends ItemView {
     const historyBtn = actions.createEl("button", { cls: "icon-btn" });
     historyBtn.title = "历史会话";
     historyBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>`;
-    historyBtn.addEventListener("click", () => { this.toggleHistoryPanel().catch(console.error); });
+    historyBtn.addEventListener("click", () => { this.historyPanel.toggle().catch(console.error); });
 
     // Workspace (cwd) button
     const cwdBtn = actions.createEl("button", { cls: "icon-btn" });
@@ -1229,7 +1022,7 @@ export class UIModeView extends ItemView {
     const tab = this.tabs[idx];
 
     // Permanently dispose the SDK session and remove saved content
-    this.clearStatusTracking(tab);
+    clearStatusTracking(tab);
     this.registry.dispose(id);
     savedTabsContent.delete(id);
 
@@ -1313,9 +1106,9 @@ export class UIModeView extends ItemView {
       onAssistant: (e: AssistantEvent) => this.onTabAssistant(tabId, e),
       onToolResult: (e: ToolResultEvent) => this.onTabToolResult(tabId, e),
       onPermissionDenied: (tools: DeniedToolCall[]) => this.onTabPermissionDenied(tabId, tools),
-      onResult: (e: ResultEvent) => this.onTabResult(tabId, e),
-      onError: (err: string) => this.onTabError(tabId, err),
-      onExit: (code: number | null) => this.onTabExit(tabId, code),
+      onResult: (e: ResultEvent) => this.turnLifecycle.onResult(tabId, e),
+      onError: (err: string) => this.turnLifecycle.onError(tabId, err),
+      onExit: (code: number | null) => this.turnLifecycle.onExit(tabId, code),
     };
   }
 
@@ -1330,7 +1123,7 @@ export class UIModeView extends ItemView {
     if (!text) return;
 
     // Auto-title from first message
-    this.autoTitleFromFirstMessage(tab, text);
+    this.turnLifecycle.autoTitleFromFirstMessage(tab, text);
 
     if (tab.isProcessing) {
       // Queue the message for after current response finishes
@@ -1392,86 +1185,8 @@ export class UIModeView extends ItemView {
     if (!tab.isProcessing) return;
     tab.client.kill();
     tab.messageQueue = [];
-    this.resetTabToIdle(tab, "已终止回复");
+    this.turnLifecycle.resetToIdle(tab, "已终止回复");
     this.inputManager?.focus();
-  }
-
-  // ─── rAF-Batched Render Flush ───
-
-  /** Schedule text+thinking render flush for the given tab (rAF-throttled). */
-  private scheduleTabFlush(tabId: string): void {
-    this._flushPendingTabs.add(tabId);
-    if (!this._flushRafId) {
-      this._flushRafId = requestAnimationFrame(() => {
-        this._flushRafId = 0;
-        const ids = [...this._flushPendingTabs];
-        this._flushPendingTabs.clear();
-        for (const id of ids) {
-          const tab = this.getTab(id);
-          if (!tab || !tab.streamingState || !tab.currentTurnEl) continue;
-          // Flush text content FIRST (DOM writes) so the layout read in
-          // renderThinking below only forces reflow once, not twice.
-          if (tab.streamingState.textContent) {
-            renderContent(tab.compContentRef, tab.currentTurnEl, tab.streamingState.textContent);
-          }
-          // Flush thinking SECOND (reads offsetHeight/scrollHeight → layout)
-          const thinkingBody = tab.turnSlots?.thinkingBodyEl ?? null;
-          if (thinkingBody && tab.streamingState.thinkingContent) {
-            renderThinking(tab.currentTurnEl, thinkingBody, tab.streamingState.thinkingContent);
-          }
-        }
-      });
-    }
-  }
-
-  /** Force an immediate content render for the given tab (used on message_stop). */
-  private flushTabContent(tab: UITab): void {
-    this._flushPendingTabs.delete(tab.id);
-    if (!tab.streamingState || !tab.currentTurnEl) return;
-    renderContent(tab.compContentRef, tab.currentTurnEl, tab.streamingState.textContent);
-  }
-
-  // ─── Status Bar (per-tab) ───
-
-  private startStatusTracking(tab: UITab): void {
-    // 仅首次开始计时，后续 agentic loop 复用累计时间
-    if (!tab.messageStartTime) tab.messageStartTime = Date.now();
-    tab.currentOutputTokens = 0;
-    tab.isThinking = false;
-    // 不停止已有 interval，无缝续跑
-    if (!tab.statusTimer) {
-      tab.statusTimer = window.setInterval(() => this.updateStatusBar(tab), 1000);
-    }
-    if (!tab.wordRotator) {
-      tab.wordIndex = 0;
-      renderStatusWord(tab.turnSlots?.statusEl ?? null, true);
-      tab.wordRotator = window.setInterval(() => {
-        tab.wordIndex = (tab.wordIndex + 1) % 8;
-        this.updateStatusBar(tab);
-      }, 80);
-    }
-  }
-
-  private updateStatusBar(tab: UITab): void {
-    const statusEl = tab.turnSlots?.statusEl;
-    if (!statusEl) return;
-    const elapsed = Math.floor((Date.now() - tab.messageStartTime) / 1000);
-    const word = tab.isThinking ? "Contemplating…" : "Generating…";
-    const spinChars = ['⣾', '⣽', '⣻', '⢿', '⡿', '⣟', '⣯', '⣷'] as readonly string[];
-    const spinChar = spinChars[tab.wordIndex % 8];
-    statusEl.innerHTML = `<span class="ui-stream-status-spinner">${spinChar}</span> <span class="ui-stream-status-word">${word}</span> <span class="ui-stream-status-meta">(${elapsed}s)</span>`;
-  }
-
-  private clearStatusTracking(tab: UITab): void {
-    if (tab.statusTimer) {
-      clearInterval(tab.statusTimer);
-      tab.statusTimer = null;
-    }
-    if (tab.wordRotator) {
-      clearInterval(tab.wordRotator);
-      tab.wordRotator = null;
-    }
-    // 停止计时但保留最后一次显示的状态词
   }
 
   // ─── Tab Callbacks: Init ───
@@ -1501,7 +1216,7 @@ export class UIModeView extends ItemView {
     const e = event.event;
     switch (e.type) {
       case "message_start": {
-        this._flushPendingTabs.delete(tabId);
+        this.renderScheduler.cancelFlush(tabId);
         removeWaitingIndicator(tab.messagesEl);
         tab.streamingState = {
           textContent: "",
@@ -1522,7 +1237,7 @@ export class UIModeView extends ItemView {
           tab.compContentRef.el = null;
         }
         setThinkingScrollable(tab.turnSlots?.thinkingBodyEl ?? null, false);
-        this.startStatusTracking(tab);
+        startStatusTracking(tab);
         break;
       }
       case "content_block_start": {
@@ -1545,17 +1260,17 @@ export class UIModeView extends ItemView {
         if ("type" in delta) {
           if (delta.type === "text_delta") {
             tab.streamingState.textContent += delta.text;
-            this.scheduleTabFlush(tab.id);
+            this.renderScheduler.scheduleFlush(tab.id);;
             tab.isThinking = false;
-            this.updateStatusBar(tab);
+            updateStatusBar(tab);
             scrollToBottom(tab.messagesEl);
           } else if (delta.type === "thinking_delta") {
             tab.streamingState.thinkingContent += delta.thinking;
             const bodyEl = tab.turnSlots?.thinkingBodyEl ?? null;
             setThinkingActive(bodyEl, true);
-            this.scheduleTabFlush(tab.id);
+            this.renderScheduler.scheduleFlush(tab.id);;
             tab.isThinking = true;
-            this.updateStatusBar(tab);
+            updateStatusBar(tab);
             scrollToBottom(tab.messagesEl);
           } else if (delta.type === "input_json_delta") {
             tab.streamingState.toolInput += delta.partial_json;
@@ -1592,7 +1307,7 @@ export class UIModeView extends ItemView {
           typeof msgDelta.usage.output_tokens === "number"
         ) {
           tab.currentOutputTokens = msgDelta.usage.output_tokens;
-          this.updateStatusBar(tab);
+          updateStatusBar(tab);
         }
         break;
       }
@@ -1724,7 +1439,7 @@ export class UIModeView extends ItemView {
       tab.client.resolvePermission(false);
     }
     if (tab.deniedTools.length === 0) {
-      this.resetTabToIdle(tab, "所有工具请求已拒绝。");
+      this.turnLifecycle.resetToIdle(tab, "所有工具请求已拒绝。");
     }
   }
 
@@ -1783,58 +1498,12 @@ export class UIModeView extends ItemView {
     input.focus();
   }
 
-  // ─── Tab Callbacks: Result / Error / Exit ───
-
-  private onTabResult(tabId: string, event: ResultEvent): void {
-    const tab = this.getTab(tabId);
-    if (!tab) return;
-
-    if (event.session_id) {
-      this.registry.updateUISessionId(tabId, event.session_id);
-    }
-    this.clearStatusTracking(tab);
-    removeWaitingIndicator(tab.messagesEl);
-    tab.turnCount++;
-    tab.lastActivityAt = Date.now();
-    // agentic loop: 不销毁 turn / chain，让工具链跨周期复用
-    tab.turnActive = true;
-    tab.isProcessing = false;
-    tab.deniedTools = [];
-    if (event.is_error) {
-      addSystemMessage(tab.messagesEl, `会话结束: ${event.subtype}`);
-    }
-    finalizeAITurn(tab.currentTurnEl);
-    // Cap DOM size: remove oldest AI turns when >15 to keep layout calc fast.
-    // Each turn is 50-200 DOM nodes; 15 turns × 200 = 3000 nodes, layout <10ms.
-    // Without this, a long conversation can reach 10000+ nodes → 118ms forced reflows.
-    const MAX_TURNS = 15;
-    const turnEls = tab.messagesEl.querySelectorAll('.ui-ai-turn');
-    if (turnEls.length > MAX_TURNS) {
-      for (let i = 0; i < turnEls.length - MAX_TURNS; i++) {
-        turnEls[i].remove();
-      }
-    }
-    setThinkingScrollable(tab.turnSlots?.thinkingBodyEl ?? null, true);
-    const cost = event.total_cost_usd;
-    if (cost > 0) {
-      tab.lastCost = `$${cost.toFixed(4)} · ${event.duration_ms}ms`;
-      addSystemMessage(
-        tab.messagesEl,
-        `完成 · ${tab.lastCost}`,
-      );
-    }
-    this.inputManager?.setSendEnabled(true);
-    this.updateSendBtnState(tab);
-    this.drainMessageQueue(tab);
-  }
-
   private drainMessageQueue(tab: UITab): void {
     if (tab.messageQueue.length === 0) return;
     const next = tab.messageQueue.shift()!;
-    // Small delay so the user sees the queue drain
     setTimeout(() => {
       tab.deniedTools = [];
-      tab.turnActive = false;  // 新消息需要新 turn
+      tab.turnActive = false;
       tab.messageStartTime = 0;
       showWaitingIndicator(tab.messagesEl);
       tab.isProcessing = true;
@@ -1850,51 +1519,6 @@ export class UIModeView extends ItemView {
         addSystemMessage(tab.messagesEl, `发送失败: ${message}`);
       }
     }, 200);
-  }
-
-  private onTabError(tabId: string, error: string): void {
-    const tab = this.getTab(tabId);
-    if (!tab) return;
-    addSystemMessage(tab.messagesEl, `错误: ${error}`);
-    this.drainMessageQueue(tab);
-    this.resetTabToIdle(tab, "");
-  }
-
-  private onTabExit(tabId: string, code: number | null): void {
-    const tab = this.getTab(tabId);
-    if (!tab) return;
-    this.clearStatusTracking(tab);
-    this.topBarSignalDotEl?.removeClass("connected");
-    tab.isProcessing = false;
-    this.inputManager?.setSendEnabled(true);
-    this.updateSendBtnState(tab);
-  }
-
-  private resetTabToIdle(tab: UITab, message: string): void {
-    this.clearStatusTracking(tab);
-    tab.isProcessing = false;
-    tab.deniedTools = [];
-    finalizeAITurn(tab.currentTurnEl);
-    tab.currentTurnEl = null;
-    tab.compContentRef.el = null;
-    tab.currentToolRowEl = null;
-    tab.turnSlots = null;
-    this.inputManager?.setSendEnabled(true);
-    this.updateSendBtnState(tab);
-    if (message) addSystemMessage(tab.messagesEl, message);
-  }
-
-  // ─── Auto Title ───
-
-  private autoTitleFromFirstMessage(tab: UITab, text: string): void {
-    if (tab.turnCount === 0) {
-      tab.firstMessage = text.length > 30 ? text.substring(0, 30) + "…" : text;
-      if (tab.title === "New Chat") {
-        tab.title = tab.firstMessage;
-        const labelEl = tab.tabBtnEl.querySelector(".ui-mode-tab-label") as HTMLElement;
-        if (labelEl) labelEl.textContent = tab.title;
-      }
-    }
   }
 
   // ─── Tab Rename (F6) ───
@@ -1934,189 +1558,6 @@ export class UIModeView extends ItemView {
         finish();
       }
     });
-  }
-
-  // ─── History Panel (F5) — powered by SDK listSessions / getSessionMessages ───
-
-  private async toggleHistoryPanel(): Promise<void> {
-    if (this.historyPanelEl) {
-      this.closeHistoryPanel();
-    } else {
-      await this.renderHistoryPanel();
-    }
-  }
-
-  private async renderHistoryPanel(): Promise<void> {
-    this.closeHistoryPanel();
-
-    // Overlay for outside-click detection
-    const overlay = this.contentEl.createDiv({ cls: "ui-mode-history-overlay" });
-    overlay.addEventListener("click", () => this.closeHistoryPanel());
-    this.historyPanelOverlay = overlay;
-
-    // Panel
-    const panel = this.contentEl.createDiv({ cls: "ui-mode-history-panel" });
-    this.historyPanelEl = panel;
-
-    // Header
-    const header = panel.createDiv({ cls: "ui-mode-history-header" });
-    header.createSpan({ cls: "ui-mode-history-title", text: "最近对话" });
-    const closeBtn = header.createEl("button", { cls: "ui-mode-history-close", text: "×" });
-    closeBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      this.closeHistoryPanel();
-    });
-
-    // Search
-    const searchContainer = panel.createDiv({ cls: "ui-mode-history-search" });
-    const searchInput = searchContainer.createEl("input", { type: "text", placeholder: "搜索..." });
-
-    // List
-    const listEl = panel.createDiv({ cls: "ui-mode-history-list" });
-    listEl.createDiv({ cls: "ui-mode-history-empty", text: "加载中..." });
-
-    // Fetch sessions from SDK (stored on disk, no manual tracking needed)
-    const adapter = this.app.vault.adapter;
-    const vaultRoot = adapter instanceof FileSystemAdapter ? adapter.getBasePath() : "";
-    let sessions: SDKSessionInfo[] = [];
-    try {
-      sessions = await listSessions({ dir: vaultRoot, limit: 50 });
-    } catch {
-      sessions = [];
-    }
-
-    // Search filter
-    const renderFiltered = (filter: string) => {
-      listEl.empty();
-      const filtered = filter
-        ? sessions.filter(
-            (s) =>
-              (s.customTitle || s.summary || "").toLowerCase().includes(filter.toLowerCase()) ||
-              (s.firstPrompt || "").toLowerCase().includes(filter.toLowerCase())
-          )
-        : sessions;
-
-      if (filtered.length === 0) {
-        listEl.createDiv({ cls: "ui-mode-history-empty", text: "暂无对话记录" });
-        return;
-      }
-      for (const s of filtered) {
-        this.renderHistoryItem(listEl, s);
-      }
-    };
-
-    renderFiltered("");
-    searchInput.addEventListener("input", () => renderFiltered(searchInput.value));
-    searchInput.focus();
-  }
-
-  private closeHistoryPanel(): void {
-    if (this.historyPanelOverlay) {
-      this.historyPanelOverlay.remove();
-      this.historyPanelOverlay = null;
-    }
-    if (this.historyPanelEl) {
-      this.historyPanelEl.remove();
-      this.historyPanelEl = null;
-    }
-  }
-
-  private renderHistoryItem(listEl: HTMLElement, session: SDKSessionInfo): void {
-    const item = listEl.createDiv({ cls: "ui-mode-history-item" });
-    const title = session.customTitle || session.summary || "未命名对话";
-
-    item.createSpan({ cls: "ui-mode-history-item-icon", text: "📁" });
-    const body = item.createDiv({ cls: "ui-mode-history-item-body" });
-    body.createDiv({ cls: "ui-mode-history-item-title", text: title });
-
-    const meta = body.createDiv({ cls: "ui-mode-history-item-meta" });
-    meta.createSpan({ text: this.formatRelativeTime(session.lastModified) });
-
-    if (session.cwd) {
-      body.createDiv({ cls: "ui-mode-history-item-cwd", text: session.cwd });
-    }
-    if (session.firstPrompt) {
-      body.createDiv({ cls: "ui-mode-history-item-preview", text: session.firstPrompt });
-    }
-
-    // Delete button
-    const deleteBtn = item.createEl("button", { cls: "ui-mode-history-item-delete", text: "🗑" });
-    deleteBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      this.deleteSessionFromHistory(session, item);
-    });
-
-    // Click to resume
-    item.addEventListener("click", () => {
-      this.resumeFromHistory(session);
-    });
-  }
-
-  private deleteSessionFromHistory(session: SDKSessionInfo, itemEl: HTMLElement): void {
-    try {
-      const fs = require("fs");
-      const path = require("path");
-
-      // Encode cwd to project dir name (same logic as SDK)
-      const cwd = session.cwd || this.options.cwd;
-      const projectDir = cwd.replace(/[^a-zA-Z0-9]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
-
-      // Find the project directory in ~/.claude/projects/
-      const homeDir = process.env.HOME || process.env.USERPROFILE || "";
-      const claudeProjectsDir = path.join(homeDir, ".claude", "projects");
-
-      // Search for matching project dir (SDK encodes path separators as dashes)
-      const encodedCwd = cwd.replace(/[\\/]/g, "-").replace(/^-|-$/g, "");
-      let projectPath = "";
-
-      if (fs.existsSync(claudeProjectsDir)) {
-        const entries = fs.readdirSync(claudeProjectsDir);
-        // Find the entry that matches the cwd encoding
-        for (const entry of entries) {
-          const entryPath = path.join(claudeProjectsDir, entry);
-          if (!fs.statSync(entryPath).isDirectory()) continue;
-          // Check if any JSONL file in this dir matches our sessionId
-          const sessionFile = path.join(entryPath, `${session.sessionId}.jsonl`);
-          if (fs.existsSync(sessionFile)) {
-            projectPath = entryPath;
-            break;
-          }
-        }
-      }
-
-      if (projectPath) {
-        const sessionFile = path.join(projectPath, `${session.sessionId}.jsonl`);
-        const sessionDir = path.join(projectPath, session.sessionId);
-
-        if (fs.existsSync(sessionFile)) fs.unlinkSync(sessionFile);
-        if (fs.existsSync(sessionDir)) fs.rmSync(sessionDir, { recursive: true, force: true });
-      }
-
-      // Remove from UI
-      itemEl.remove();
-    } catch (err) {
-      console.error("[ui-mode] Failed to delete session:", err);
-    }
-  }
-
-  private formatRelativeTime(timestamp: number): string {
-    const diff = Date.now() - timestamp;
-    const minutes = Math.floor(diff / 60000);
-    const hours = Math.floor(diff / 3600000);
-    const days = Math.floor(diff / 86400000);
-
-    if (minutes < 1) return "刚刚";
-    if (minutes < 60) return `${minutes}分钟前`;
-    if (hours < 24) return `${hours}小时前`;
-    if (days < 7) return `${days}天前`;
-    if (days < 30) return `${days}天前`;
-    return new Date(timestamp).toLocaleDateString("zh-CN");
-  }
-
-  private resumeFromHistory(session: SDKSessionInfo): void {
-    this.closeHistoryPanel();
-    const cwd = session.cwd || this.options.cwd;
-    this.addUITab(cwd, session.sessionId);
   }
 
 }

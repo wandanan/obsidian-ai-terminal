@@ -4,7 +4,8 @@ import { assertDesktopOnly } from "./core/platform";
 import { projectDirOf } from "./utils";
 import { streamingExtension, triggerAnimationEffect } from "./streaming/streaming-extension";
 import { TERMINAL_VIEW_TYPE, TerminalView } from "./terminal/terminal-view";
-import { UI_MODE_VIEW_TYPE, UIModeView } from "./ui-mode/UIModeView";
+import { UIModeView } from "./ui-mode/UIModeView";
+import { UI_MODE_VIEW_TYPE } from "./ui-mode/types";
 import { type AIPluginSettings, DEFAULT_SETTINGS, AISettingTab } from "./settings";
 import { SessionRegistry } from "./core/session-registry";
 

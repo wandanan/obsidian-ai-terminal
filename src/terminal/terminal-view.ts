@@ -7,7 +7,7 @@ import { DirSuggestModal } from "./dir-suggest-modal";
 import { TerminalSession } from "./terminal-session";
 import { createTerminalInstance, fitAndResize } from "./terminal-xterm";
 import { attachClipboardHandlers } from "./terminal-clipboard";
-import { UI_MODE_VIEW_TYPE } from "../ui-mode/UIModeView";
+import { UI_MODE_VIEW_TYPE } from "../ui-mode/types";
 import { SessionRegistry, TerminalSessionEntry } from "../core/session-registry";
 export const TERMINAL_VIEW_TYPE = "obsidian-ai-terminal";
 
