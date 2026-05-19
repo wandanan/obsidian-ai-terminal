@@ -221,7 +221,6 @@ export class UIModeView extends ItemView {
   private tabs: UITab[] = [];
   private activeTabId: string | null = null;
   private tabCounter = 0;
-  private _heartbeat = 0;  // visible heartbeat counter, freezes when main thread blocks
 
   // History panel
   private historyPanel!: HistoryPanel;
@@ -281,12 +280,6 @@ export class UIModeView extends ItemView {
   async onOpen(): Promise<void> {
     console.log("[ui-mode] BUILD_TS=" + BUILD_TS + " — verify this matches build time");
 
-    // Heartbeat: logs every 1s. If it stops, main thread is blocked.
-    const hid = setInterval(() => {
-      this._heartbeat++;
-      console.debug("[heartbeat]", this._heartbeat, new Date().toISOString());
-    }, 1000);
-    this.registerInterval(hid);
     const doc = this.contentEl.ownerDocument || document;
 
     // 1. Inject design tokens (idempotent)
