@@ -237,8 +237,16 @@ export const MESSAGES_CSS = `
   font-family: var(--font-mono);
 }
 .ai-terminal-ui-mode .ui-turn-thinking-canvas .log-line { font-size: 11px; line-height: 1.5; color: var(--color-text); opacity: 0.8; }
-.ai-terminal-ui-mode .ui-stream-status-spinner { display: inline-flex; align-items: center; margin-right: 4px; }
-.ai-terminal-ui-mode .ui-stream-status-spinner svg { width: 12px; height: 12px; }
+.ai-terminal-ui-mode .ui-stream-status-spinner {
+  display: inline-block;
+  width: 12px; height: 12px;
+  border: 2px solid var(--color-text-muted);
+  border-top-color: var(--color-accent);
+  border-radius: 50%;
+  animation: ui-spin 0.8s linear infinite;
+  margin-right: 4px;
+  vertical-align: middle;
+}
 .ai-terminal-ui-mode .ui-stream-status-word { color: var(--color-text-muted); }
 .ai-terminal-ui-mode .ui-stream-status-meta { color: var(--color-text-faint); margin-left: 4px; }
 

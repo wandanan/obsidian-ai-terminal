@@ -1260,17 +1260,15 @@ export class UIModeView extends ItemView {
         if ("type" in delta) {
           if (delta.type === "text_delta") {
             tab.streamingState.textContent += delta.text;
-            this.renderScheduler.scheduleFlush(tab.id);;
+            this.renderScheduler.scheduleFlush(tab.id);
             tab.isThinking = false;
-            updateStatusBar(tab);
             scrollToBottom(tab.messagesEl);
           } else if (delta.type === "thinking_delta") {
             tab.streamingState.thinkingContent += delta.thinking;
             const bodyEl = tab.turnSlots?.thinkingBodyEl ?? null;
             setThinkingActive(bodyEl, true);
-            this.renderScheduler.scheduleFlush(tab.id);;
+            this.renderScheduler.scheduleFlush(tab.id);
             tab.isThinking = true;
-            updateStatusBar(tab);
             scrollToBottom(tab.messagesEl);
           } else if (delta.type === "input_json_delta") {
             tab.streamingState.toolInput += delta.partial_json;

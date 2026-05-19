@@ -277,14 +277,16 @@ export function renderThinking(
     }
   }
 
-  // Lerp 滚动：推到视口底部，-15 补偿 padding
-  const viewH = thinkingBodyEl.offsetHeight;
-  const canvasH = canvas.scrollHeight;
+  // Lerp scroll target — estimate canvas height from line count
+  // instead of reading offsetHeight/scrollHeight (forced reflow).
+  // Slot: height 106px (CSS). Canvas: font 11px × 1.5 line-height + 30px padding.
+  const visibleLines = canvas.querySelectorAll('.log-line');
+  const canvasH = visibleLines.length * 16.5 + 30;
+  const viewH = 106; // thinking slot CSS fixed height
   const st = _lerpState.get(canvas);
   if (st) {
     const newTarget = canvasH > viewH ? viewH - canvasH - 15 : 0;
     st.target = newTarget;
-    // 非手动模式下同步 autoTarget（用于恢复）
     if (!st.manual) {
       st.autoTarget = newTarget;
     }

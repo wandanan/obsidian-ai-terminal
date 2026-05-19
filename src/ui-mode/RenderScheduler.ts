@@ -3,6 +3,20 @@
 import type { UITab } from "./types";
 import { renderContent, renderThinking } from "./ui-components";
 
+/** djb2 string hash — fast, non-cryptographic */
+function hash(s: string): number {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) {
+    h = (h * 33) ^ s.charCodeAt(i);
+  }
+  return h >>> 0;
+}
+
+const MIN_RENDER_INTERVAL = 50; // ms between full content re-renders
+
+const _lastHash = new WeakMap<UITab, number>();
+const _lastRenderTime = new WeakMap<UITab, number>();
+
 export class RenderScheduler {
   private rafId = 0;
   private pending = new Set<string>();
@@ -23,9 +37,19 @@ export class RenderScheduler {
         for (const id of ids) {
           const tab = this.getTab(id);
           if (!tab || !tab.streamingState || !tab.currentTurnEl) continue;
+          // Text content: skip re-render if content unchanged within MIN_RENDER_INTERVAL
           if (tab.streamingState.textContent) {
-            renderContent(tab.compContentRef, tab.currentTurnEl, tab.streamingState.textContent);
+            const h = hash(tab.streamingState.textContent);
+            const lastH = _lastHash.get(tab);
+            const lastT = _lastRenderTime.get(tab) || 0;
+            const now = performance.now();
+            if (h !== lastH || now - lastT >= MIN_RENDER_INTERVAL) {
+              _lastHash.set(tab, h);
+              _lastRenderTime.set(tab, now);
+              renderContent(tab.compContentRef, tab.currentTurnEl, tab.streamingState.textContent);
+            }
           }
+          // Thinking content: always flush (lightweight compared to markdown)
           const thinkingBody = tab.turnSlots?.thinkingBodyEl ?? null;
           if (thinkingBody && tab.streamingState.thinkingContent) {
             renderThinking(tab.currentTurnEl, thinkingBody, tab.streamingState.thinkingContent);
@@ -35,10 +59,13 @@ export class RenderScheduler {
     }
   }
 
-  /** Force an immediate content render (used on message_stop). */
+  /** Force an immediate content render (used on message_stop). Always renders. */
   flushContent(tab: UITab): void {
     this.pending.delete(tab.id);
     if (!tab.streamingState || !tab.currentTurnEl) return;
+    const h = hash(tab.streamingState.textContent);
+    _lastHash.set(tab, h);
+    _lastRenderTime.set(tab, performance.now());
     renderContent(tab.compContentRef, tab.currentTurnEl, tab.streamingState.textContent);
   }
 
