@@ -313,6 +313,7 @@ export class UIModeView extends ItemView {
     // 2d. History panel
     this.historyPanel = new HistoryPanel(
       this.contentEl, this.app, this.options.cwd,
+      this.registry.recentCwds || [],
       (cwd, sid) => this.addUITab(cwd, sid),
     );
 

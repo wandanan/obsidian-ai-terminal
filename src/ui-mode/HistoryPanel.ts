@@ -177,17 +177,20 @@ export class HistoryPanel {
   private contentEl: HTMLElement;
   private app: App;
   private cwd: string;
+  private recentCwds: string[];
   private onResumeSession: (cwd: string, sessionId: string) => string;
 
   constructor(
     contentEl: HTMLElement,
     app: App,
     cwd: string,
+    recentCwds: string[],
     onResumeSession: (cwd: string, sessionId: string) => string,
   ) {
     this.contentEl = contentEl;
     this.app = app;
     this.cwd = cwd;
+    this.recentCwds = recentCwds;
     this.onResumeSession = onResumeSession;
   }
 
@@ -236,12 +239,26 @@ export class HistoryPanel {
 
     const adapter = this.app.vault.adapter;
     const vaultRoot = adapter instanceof FileSystemAdapter ? adapter.getBasePath() : "";
-    let sessions: SDKSessionInfo[] = [];
-    try {
-      sessions = await listSessions({ dir: vaultRoot, limit: 50 });
-    } catch {
-      sessions = [];
+    // Query from all workspace directories: vault root + recent cwds, deduped
+    const dirs = [vaultRoot, ...this.recentCwds.filter(d => d && d !== vaultRoot)];
+    const seen = new Set<string>();
+    const allSessions: SDKSessionInfo[] = [];
+    for (const dir of dirs.slice(0, 10)) {
+      try {
+        const batch = await listSessions({ dir, limit: 30 });
+        for (const s of batch) {
+          if (!seen.has(s.sessionId)) {
+            seen.add(s.sessionId);
+            allSessions.push(s);
+          }
+        }
+      } catch {
+        // skip directories that fail
+      }
     }
+    // Sort by most recent first
+    allSessions.sort((a, b) => b.lastModified - a.lastModified);
+    const sessions = allSessions.slice(0, 50);
 
     const renderFiltered = (filter: string) => {
       listEl.empty();
