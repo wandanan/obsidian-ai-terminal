@@ -1417,7 +1417,12 @@ export class UIModeView extends ItemView {
     if (event.status === "compacting") {
       addSystemMessage(tab.messagesEl, "正在压缩上下文…");
     } else if (event.compact_result === "failed" && event.compact_error) {
-      addSystemMessage(tab.messagesEl, `上下文压缩失败: ${event.compact_error}`);
+      const isSummaryError = event.compact_error.includes("Failed to generate conversation summary");
+      if (isSummaryError) {
+        addSystemMessage(tab.messagesEl, "上下文压缩失败：模型摘要生成异常。可尝试再次输入 /compact 重试。");
+      } else {
+        addSystemMessage(tab.messagesEl, `上下文压缩失败: ${event.compact_error}`);
+      }
     }
   }
 
