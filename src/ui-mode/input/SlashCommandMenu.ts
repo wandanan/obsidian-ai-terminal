@@ -4,7 +4,9 @@ import type { SlashCommandDef } from '../claude-types';
 
 // ─── 预设命令 ───
 
-const DEFAULT_SLASH_COMMANDS: SlashCommandDef[] = [];
+const DEFAULT_SLASH_COMMANDS: SlashCommandDef[] = [
+  { id: "compact", label: "compact", description: "压缩上下文，释放窗口空间", category: "system" },
+];
 
 // ─── 内联样式（临时方案，待 C11 集成时迁移至 ui-styles.ts） ───
 
@@ -148,6 +150,15 @@ export class SlashCommandMenu {
   /** 注册选中回调 */
   onItemSelected(callback: (cmd: SlashCommandDef) => void): void {
     this.selectCallback = callback;
+  }
+
+  /** Add commands dynamically (e.g., from SDK init event). */
+  addCommands(commands: SlashCommandDef[]): void {
+    for (const cmd of commands) {
+      if (!this.items.find((i) => i.id === cmd.id)) {
+        this.items.push(cmd);
+      }
+    }
   }
 
   /** 菜单是否打开 */

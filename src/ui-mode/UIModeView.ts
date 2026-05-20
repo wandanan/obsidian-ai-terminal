@@ -603,7 +603,6 @@ export class UIModeView extends ItemView {
     const toolbar = containerEl.createDiv({ cls: 'input-toolbar' });
     this.createToolBtn(toolbar, '技能', svgSkills(), 'skills');
     this.createToolBtn(toolbar, '工作流', svgWorkflow(), 'workflows');
-    this.createToolBtn(toolbar, '压缩', svgRefreshCw(), 'compact');
 
     // InputManager (handles textarea, send, / and @ triggers)
     this.inputManager = new InputManager(containerEl, this.app, {
@@ -620,9 +619,10 @@ export class UIModeView extends ItemView {
           this.handleSend(activeTab);
         }
       },
-      onSlashCommand: (_cmd) => {
-        // 斜杠命令由 sendMessage() 中的 handleSlashCommand() 拦截处理
-        // 不在此处自动发送——避免绕过拦截器
+      onSlashCommand: (cmd) => {
+        if (!this.inputManager) return;
+        this.inputManager.inputElement.value = `/${cmd.label} `;
+        this.inputManager.inputElement.focus();
       },
       onEscape: () => {
         // Close capability popup if open
@@ -656,17 +656,13 @@ export class UIModeView extends ItemView {
     });
   }
 
-  private createToolBtn(parent: HTMLElement, label: string, icon: string, action: 'skills' | 'workflows' | 'compact'): void {
+  private createToolBtn(parent: HTMLElement, label: string, icon: string, type: 'skills' | 'workflows'): void {
     const btn = parent.createEl('button', { cls: 'tool-btn' });
-    btn.setAttribute('data-type', action);
+    btn.setAttribute('data-type', type);
     btn.innerHTML = icon + ' ' + label;
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (action === 'compact') {
-        this.compactCurrentTab();
-      } else {
-        this.toggleCapPopup(action);
-      }
+      this.toggleCapPopup(type);
     });
   }
 
@@ -1249,14 +1245,6 @@ export class UIModeView extends ItemView {
     this.inputManager?.focus();
   }
 
-  private compactCurrentTab(): void {
-    const tab = this.getActiveTab();
-    if (!tab) return;
-    if (!tab.isProcessing) return;
-    tab.client.compact();
-    addSystemMessage(tab.messagesEl, "已发送上下文压缩指令…");
-  }
-
   // ─── Tab Callbacks: Init ───
 
   private onTabInit(tabId: string, event: SystemInitEvent): void {
@@ -1267,6 +1255,13 @@ export class UIModeView extends ItemView {
     this.topBarSignalDotEl?.addClass("connected");
     this.inputManager?.setSendEnabled(true);
     tab.slashCommands = event.slash_commands ?? [];
+    // Register SDK-provided slash commands in the menu
+    if (event.slash_commands) {
+      const defs = event.slash_commands.map((cmd) => ({
+        id: cmd, label: cmd, description: "", category: "system" as const,
+      }));
+      this.inputManager?.registerSlashCommands(defs);
+    }
     if (tab.turnCount === 0) {
       addSystemMessage(
         tab.messagesEl,

@@ -147,6 +147,11 @@ export class InputManager {
     this.bindEvents();
   }
 
+  /** Register additional slash commands (e.g., from SDK init). */
+  registerSlashCommands(commands: SlashCommandDef[]): void {
+    this.slashMenu.addCommands(commands);
+  }
+
   // ─── DOM construction ───
 
   private buildDOM(): void {
