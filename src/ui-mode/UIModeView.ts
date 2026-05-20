@@ -5,6 +5,7 @@
 import { FileSystemAdapter, ItemView, WorkspaceLeaf, MarkdownView } from "obsidian";
 import { isPermissionError } from "../utils";
 import { ClaudeSDKProvider } from "./ClaudeSDKProvider";
+import { getSessionMessages } from "@anthropic-ai/claude-agent-sdk";
 import { DirSuggestModal } from "../terminal/dir-suggest-modal";
 import type {
   StreamEvent,
@@ -45,7 +46,7 @@ import {
   setThinkingScrollable,
   type TurnSlots,
 } from "./ui-components";
-import { escapeHtml } from "./ui-markdown";
+import { escapeHtml, renderMarkdown } from "./ui-markdown";
 import { SessionRegistry } from "../core/session-registry";
 import type { UISessionEntry } from "../core/session-registry";
 import { InputManager } from "./input/InputManager";
@@ -923,11 +924,20 @@ export class UIModeView extends ItemView {
     this.tabs.push(tab);
     this.switchToUITab(id);
 
-    // Start or resume the SDK session
+    // Start or restore session
     try {
       if (resumeSessionId) {
-        addSystemMessage(tab.messagesEl, "正在恢复会话...");
-        entry.client.resumeSession(resumeSessionId);
+        // Load past messages as static HTML — no SDK query, no AI generation
+        this.restoreSessionMessages(tab, cwd, resumeSessionId).then(() => {
+          entry.client.setSessionId(resumeSessionId);
+          this.inputManager?.setSendEnabled(true);
+          scrollToBottom(tab.messagesEl);
+        }).catch((err) => {
+          console.error("[ui-mode] restoreSessionMessages error:", err);
+          addSystemMessage(tab.messagesEl, "恢复会话消息失败，但仍可继续对话");
+          entry.client.setSessionId(resumeSessionId);
+          this.inputManager?.setSendEnabled(true);
+        });
       } else {
         // Don't auto-start — wait for user's first message
         this.inputManager?.setSendEnabled(true);
@@ -941,6 +951,60 @@ export class UIModeView extends ItemView {
     }
 
     return id;
+  }
+
+  /** Load past session messages from disk and render as static HTML. No AI generation. */
+  private async restoreSessionMessages(tab: UITab, cwd: string, sessionId: string): Promise<void> {
+    const messages = await getSessionMessages(sessionId, {
+      dir: cwd,
+    });
+    if (!messages || messages.length === 0) {
+      addSystemMessage(tab.messagesEl, "会话已恢复（无历史消息）");
+      return;
+    }
+    addSystemMessage(tab.messagesEl, `会话已恢复 · ${messages.length} 条消息`);
+    for (const msg of messages) {
+      if (msg.type === "user") {
+        const text = typeof (msg.message as any)?.content === "string"
+          ? (msg.message as any).content
+          : this.extractMessageText(msg.message);
+        if (text) addUserMessage(tab.messagesEl, text);
+      } else if (msg.type === "assistant") {
+        const content = this.extractMessageContent(msg.message);
+        if (content) {
+          const turnEl = tab.messagesEl.createDiv({ cls: "ui-ai-turn" });
+          turnEl.createDiv({ cls: "ui-comp ui-comp-content", text: "" }).innerHTML = renderMarkdown(content);
+        }
+      }
+    }
+  }
+
+  /** Extract display text from a message object. */
+  private extractMessageText(message: unknown): string {
+    if (!message || typeof message !== "object") return "";
+    const m = message as Record<string, unknown>;
+    if (typeof m.content === "string") return m.content;
+    if (Array.isArray(m.content)) {
+      return (m.content as Array<Record<string, unknown>>)
+        .filter((b) => b.type === "text")
+        .map((b) => String(b.text || ""))
+        .join("\n");
+    }
+    return "";
+  }
+
+  /** Extract markdown-renderable content from an assistant message. */
+  private extractMessageContent(message: unknown): string {
+    if (!message || typeof message !== "object") return "";
+    const m = message as Record<string, unknown>;
+    if (typeof m.content === "string") return m.content;
+    if (Array.isArray(m.content)) {
+      return (m.content as Array<Record<string, unknown>>)
+        .filter((b) => b.type === "text")
+        .map((b) => String(b.text || ""))
+        .join("\n\n");
+    }
+    return "";
   }
 
   private reattachUITab(entry: UISessionEntry): string {

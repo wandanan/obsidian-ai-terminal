@@ -300,6 +300,11 @@ export class ClaudeSDKProvider {
     this.isRunning = false;
   }
 
+  /** Set the session ID without starting a query (for history restore). */
+  setSessionId(sessionId: string): void {
+    this._sessionId = sessionId;
+  }
+
   /** Reset all state so next sendMessage() starts a fresh session. */
   reset(): void {
     this.kill();

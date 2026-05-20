@@ -41,13 +41,6 @@ export class TurnLifecycle {
     }
     finalizeAITurn(tab.currentTurnEl);
 
-    const MAX_TURNS = 15;
-    const turnEls = tab.messagesEl.querySelectorAll('.ui-ai-turn');
-    if (turnEls.length > MAX_TURNS) {
-      for (let i = 0; i < turnEls.length - MAX_TURNS; i++) {
-        turnEls[i].remove();
-      }
-    }
     setThinkingScrollable(tab.turnSlots?.thinkingBodyEl ?? null, true);
     const cost = event.total_cost_usd;
     if (cost > 0) {

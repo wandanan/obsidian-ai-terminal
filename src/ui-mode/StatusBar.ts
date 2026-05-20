@@ -1,21 +1,33 @@
-// StatusBar.ts — Per-tab status bar with elapsed timer
-// The spinner is driven by CSS animation (ui-spin), not JS — zero main-thread cost.
+// StatusBar.ts — Per-tab status bar with elapsed timer and Braille spinner
 
 import type { UITab } from "./types";
 import { renderStatusWord } from "./ui-components";
 
-const _lastHtml = new WeakMap<UITab, string>();
+const spinChars = ['⣾', '⣽', '⣻', '⢿', '⡿', '⣟', '⣯', '⣷'] as readonly string[];
+
+const _lastTimeHtml = new WeakMap<UITab, string>();
 
 export function startStatusTracking(tab: UITab): void {
   if (!tab.messageStartTime) tab.messageStartTime = Date.now();
   tab.currentOutputTokens = 0;
   tab.isThinking = false;
+  // 1000ms timer: updates elapsed time + status word
   if (!tab.statusTimer) {
     updateStatusBar(tab);
     tab.statusTimer = window.setInterval(() => updateStatusBar(tab), 1000);
   }
-  // Show the status word placeholder (spinner is pure CSS ring, no JS tick needed)
-  renderStatusWord(tab.turnSlots?.statusEl ?? null, true);
+  // 80ms timer: ONLY updates spinner textContent (no innerHTML, no layout)
+  if (!tab.wordRotator) {
+    tab.wordIndex = 0;
+    renderStatusWord(tab.turnSlots?.statusEl ?? null, true);
+    tab.wordRotator = window.setInterval(() => {
+      const spinnerEl = tab.turnSlots?.statusEl?.querySelector('.ui-stream-status-spinner');
+      if (spinnerEl) {
+        spinnerEl.textContent = spinChars[tab.wordIndex % 8];
+        tab.wordIndex++;
+      }
+    }, 80);
+  }
 }
 
 export function updateStatusBar(tab: UITab): void {
@@ -23,10 +35,9 @@ export function updateStatusBar(tab: UITab): void {
   if (!statusEl) return;
   const elapsed = Math.floor((Date.now() - tab.messageStartTime) / 1000);
   const word = tab.isThinking ? "Contemplating…" : "Generating…";
-  const html = `<span class="ui-stream-status-spinner"></span> <span class="ui-stream-status-word">${word}</span> <span class="ui-stream-status-meta">(${elapsed}s)</span>`;
-  // Skip innerHTML write when content unchanged (common during fast streaming)
-  if (_lastHtml.get(tab) === html) return;
-  _lastHtml.set(tab, html);
+  const html = `<span class="ui-stream-status-spinner">${spinChars[tab.wordIndex % 8]}</span> <span class="ui-stream-status-word">${word}</span> <span class="ui-stream-status-meta">(${elapsed}s)</span>`;
+  if (_lastTimeHtml.get(tab) === html) return;
+  _lastTimeHtml.set(tab, html);
   statusEl.innerHTML = html;
 }
 
