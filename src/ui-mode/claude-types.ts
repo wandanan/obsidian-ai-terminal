@@ -133,6 +133,41 @@ export interface DeniedToolCall {
 
 // ─── 回调类型 ───
 
+export interface CompactBoundaryEvent {
+  type: "system";
+  subtype: "compact_boundary";
+  compact_metadata: {
+    trigger: "manual" | "auto";
+    pre_tokens: number;
+    post_tokens?: number;
+    duration_ms?: number;
+    preserved_segment?: {
+      head_uuid: string;
+      anchor_uuid: string;
+      tail_uuid: string;
+    };
+  };
+  session_id: string;
+}
+
+export interface StatusEvent {
+  type: "system";
+  subtype: "status";
+  status: "compacting" | "requesting" | null;
+  compact_result?: "success" | "failed";
+  compact_error?: string;
+  session_id: string;
+}
+
+export interface ContextUsage {
+  categories: { name: string; tokens: number; color: string }[];
+  totalTokens: number;
+  maxTokens: number;
+  percentage: number;
+  autoCompactThreshold?: number;
+  isAutoCompactEnabled: boolean;
+}
+
 export interface ClaudeStreamCallbacks {
   onInit?: (event: SystemInitEvent) => void;
   onStreamEvent?: (event: StreamEvent) => void;
@@ -142,6 +177,8 @@ export interface ClaudeStreamCallbacks {
   onResult?: (event: ResultEvent) => void;
   onError?: (error: string) => void;
   onExit?: (code: number | null) => void;
+  onCompactBoundary?: (event: CompactBoundaryEvent) => void;
+  onStatus?: (event: StatusEvent) => void;
 }
 
 // ─── UI Mode 扩展类型 ───

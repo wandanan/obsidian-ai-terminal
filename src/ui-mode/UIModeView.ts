@@ -15,6 +15,8 @@ import type {
   ToolResultEvent,
   DeniedToolCall,
   FileMention,
+  CompactBoundaryEvent,
+  StatusEvent,
 } from "./claude-types";
 import { loadStyles } from "./ui-styles";
 import { loadThemeTokens } from "./theme/tokens";
@@ -601,6 +603,7 @@ export class UIModeView extends ItemView {
     const toolbar = containerEl.createDiv({ cls: 'input-toolbar' });
     this.createToolBtn(toolbar, '技能', svgSkills(), 'skills');
     this.createToolBtn(toolbar, '工作流', svgWorkflow(), 'workflows');
+    this.createToolBtn(toolbar, '压缩', svgRefreshCw(), 'compact');
 
     // InputManager (handles textarea, send, / and @ triggers)
     this.inputManager = new InputManager(containerEl, this.app, {
@@ -653,13 +656,17 @@ export class UIModeView extends ItemView {
     });
   }
 
-  private createToolBtn(parent: HTMLElement, label: string, icon: string, type: 'skills' | 'workflows'): void {
+  private createToolBtn(parent: HTMLElement, label: string, icon: string, action: 'skills' | 'workflows' | 'compact'): void {
     const btn = parent.createEl('button', { cls: 'tool-btn' });
-    btn.setAttribute('data-type', type);
+    btn.setAttribute('data-type', action);
     btn.innerHTML = icon + ' ' + label;
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      this.toggleCapPopup(type);
+      if (action === 'compact') {
+        this.compactCurrentTab();
+      } else {
+        this.toggleCapPopup(action);
+      }
     });
   }
 
@@ -1160,6 +1167,8 @@ export class UIModeView extends ItemView {
       onResult: (e: ResultEvent) => this.turnLifecycle.onResult(tabId, e),
       onError: (err: string) => this.turnLifecycle.onError(tabId, err),
       onExit: (code: number | null) => this.turnLifecycle.onExit(tabId, code),
+      onCompactBoundary: (e: CompactBoundaryEvent) => this.onTabCompactBoundary(tabId, e),
+      onStatus: (e: StatusEvent) => this.onTabStatus(tabId, e),
     };
   }
 
@@ -1238,6 +1247,14 @@ export class UIModeView extends ItemView {
     tab.messageQueue = [];
     this.turnLifecycle.resetToIdle(tab, "已终止回复");
     this.inputManager?.focus();
+  }
+
+  private compactCurrentTab(): void {
+    const tab = this.getActiveTab();
+    if (!tab) return;
+    if (!tab.isProcessing) return;
+    tab.client.compact();
+    addSystemMessage(tab.messagesEl, "已发送上下文压缩指令…");
   }
 
   // ─── Tab Callbacks: Init ───
@@ -1387,6 +1404,26 @@ export class UIModeView extends ItemView {
 
   private onTabAssistant(_tabId: string, _event: AssistantEvent): void {
     // Reserved for future use
+  }
+
+  private onTabCompactBoundary(tabId: string, event: CompactBoundaryEvent): void {
+    const tab = this.getTab(tabId);
+    if (!tab) return;
+    const m = event.compact_metadata;
+    const preK = (m.pre_tokens / 1000).toFixed(1);
+    const postK = m.post_tokens != null ? (m.post_tokens / 1000).toFixed(1) : "?";
+    const trigger = m.trigger === "manual" ? "手动" : "自动";
+    addSystemMessage(tab.messagesEl, `上下文压缩完成 (${trigger}) · ${preK}K → ${postK}K tokens`);
+  }
+
+  private onTabStatus(tabId: string, event: StatusEvent): void {
+    const tab = this.getTab(tabId);
+    if (!tab) return;
+    if (event.status === "compacting") {
+      addSystemMessage(tab.messagesEl, "正在压缩上下文…");
+    } else if (event.compact_result === "failed" && event.compact_error) {
+      addSystemMessage(tab.messagesEl, `上下文压缩失败: ${event.compact_error}`);
+    }
   }
 
   // ─── Tab Callbacks: Tool Result ───

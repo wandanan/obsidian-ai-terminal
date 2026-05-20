@@ -286,6 +286,43 @@ export class ClaudeSDKProvider {
     this.start(undefined, sessionId);
   }
 
+  /** Trigger manual context compaction via slash command. */
+  compact(): void {
+    if (!this.queryHandle || !this.isRunning) return;
+    const compactMsg: SDKUserMessage = {
+      type: "user",
+      message: { role: "user", content: "/compact" },
+      parent_tool_use_id: null,
+    };
+    this._messageQueue.push(compactMsg);
+    if (this._messageResolver) {
+      this._messageResolver();
+      this._messageResolver = null;
+    }
+  }
+
+  /** Get current context window usage breakdown. */
+  async getContextUsage(): Promise<import("./claude-types").ContextUsage | null> {
+    if (!this.queryHandle || !this.isRunning) return null;
+    try {
+      const usage = await this.queryHandle.getContextUsage();
+      return {
+        categories: usage.categories?.map((c: any) => ({
+          name: c.name,
+          tokens: c.tokens,
+          color: c.color,
+        })) || [],
+        totalTokens: usage.totalTokens,
+        maxTokens: usage.maxTokens || usage.rawMaxTokens,
+        percentage: usage.percentage,
+        autoCompactThreshold: usage.autoCompactThreshold,
+        isAutoCompactEnabled: usage.isAutoCompactEnabled,
+      };
+    } catch {
+      return null;
+    }
+  }
+
   /** 终止 query 并打断 AsyncIterable 等待循环。 */
   kill(): void {
     this._aborted = true;
@@ -472,6 +509,10 @@ export class ClaudeSDKProvider {
             skills: (msg as any).skills ?? [],
           };
           this.callbacks.onInit?.(initEvent);
+        } else if (msg.subtype === "compact_boundary") {
+          this.callbacks.onCompactBoundary?.(msg as any);
+        } else if (msg.subtype === "status") {
+          this.callbacks.onStatus?.(msg as any);
         }
         break;
       }
