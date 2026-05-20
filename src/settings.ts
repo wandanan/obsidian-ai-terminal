@@ -3,16 +3,7 @@ import { ModelManager } from "./ui-mode/models/ModelManager";
 import type { ModelConfig } from "./ui-mode/models/ModelManager";
 import { SkillManager } from "./ui-mode/models/SkillManager";
 import type { SkillEntry } from "./ui-mode/models/SkillManager";
-
-export interface ConversationMeta {
-  id: string;
-  title: string;
-  cwd: string;
-  firstMessage: string;
-  createdAt: number;
-  lastActivityAt: number;
-  turnCount: number;
-}
+import type { SessionMeta } from "./core/session-registry";
 
 export interface AIPluginSettings {
   defaultMode: 'terminal' | 'ui';
@@ -24,6 +15,8 @@ export interface AIPluginSettings {
   enabledSkills: string[];
   systemRules: string;
   recentCwds: string[];
+  /** Persisted tab metadata — restored on plugin load */
+  openTabs: SessionMeta[];
 }
 
 export const DEFAULT_SETTINGS: AIPluginSettings = {
@@ -36,6 +29,7 @@ export const DEFAULT_SETTINGS: AIPluginSettings = {
   enabledSkills: [],
   systemRules: '',
   recentCwds: [],
+  openTabs: [],
 };
 
 export class AISettingTab extends PluginSettingTab {

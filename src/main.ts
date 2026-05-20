@@ -29,7 +29,14 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
     // Wire cwd tracking after settings are loaded
     const registry = SessionRegistry.getInstance();
     registry.onCwdChange = (cwd) => this.recordRecentCwd(cwd);
+    registry.onChange = () => this.saveSettings();
     registry.recentCwds = this.settings.recentCwds || [];
+
+    // Restore persisted tab metadata so onOpen() can reattach them
+    const openTabs = this.settings.openTabs || [];
+    if (openTabs.length > 0) {
+      registry.importMetaList(openTabs);
+    }
 
     try {
       assertDesktopOnly();
@@ -275,6 +282,9 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
   }
 
   async saveSettings() {
+    // Persist open tab metadata so they survive restart
+    this.settings.openTabs = SessionRegistry.getInstance().exportMetaList()
+      .filter((m) => m.type === "ui");
     await this.saveData(this.settings);
   }
 }

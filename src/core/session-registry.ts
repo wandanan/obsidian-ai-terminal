@@ -56,6 +56,8 @@ export class SessionRegistry {
 
   /** 外部回调：cwd 使用时通知监听者 */
   onCwdChange: ((cwd: string) => void) | null = null;
+  /** 外部回调：session 增删时通知插件持久化 */
+  onChange: (() => void) | null = null;
   /** 最近 cwd 历史（插件写入，共 3 个） */
   recentCwds: string[] = [];
 
@@ -184,6 +186,7 @@ export class SessionRegistry {
     this.detachedIds.delete(id);
     this.lastActiveUIId = id;
     this.onCwdChange?.(cwd);
+    this.onChange?.();
 
     return entry;
   }
@@ -203,6 +206,7 @@ export class SessionRegistry {
     } else {
       this.lastActiveUIId = id;
     }
+    this.onChange?.();
   }
 
   /** Get a registered entry by id (returns undefined if not found). */
@@ -234,6 +238,7 @@ export class SessionRegistry {
     if (this.lastActiveUIId === id) {
       this.lastActiveUIId = null;
     }
+    this.onChange?.();
   }
 
   /** Destroy all sessions and clear the registry. */

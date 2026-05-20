@@ -333,13 +333,19 @@ export class UIModeView extends ItemView {
     this.surfaceEl = this.contentEl.createDiv({ cls: "ui-mode-surface" });
 
     // Check registry for detach-and-reattach scenarios (e.g., CLI → UI switch)
+    // Also handles plugin restart — restoredMetas from settings recreated here.
     const uiMetas = this.registry.list("ui");
-    let reattachedCount = 0;
     for (const meta of uiMetas) {
-      const entry = this.registry.getEntry<UISessionEntry>(meta.id);
-      if (entry) {
+      const existing = this.registry.getEntry<UISessionEntry>(meta.id);
+      if (existing) {
+        this.reattachUITab(existing);
+      } else {
+        // Meta from settings (no active SDK client) — create one
+        const callbacks = this.createTabCallbacks(meta.id);
+        const entry = this.registry.createUI(meta.id, meta.cwd, this.options.pluginDir, callbacks, this.options.permissionMode, this.activeModelConfig ?? undefined, this.skillManager?.getEnabledNames());
+        if (this.options.systemRules) entry.client.setSystemRules(this.options.systemRules);
+        if (meta.sessionId) entry.client.setSessionId(meta.sessionId);
         this.reattachUITab(entry);
-        reattachedCount++;
       }
     }
 
@@ -1012,39 +1018,26 @@ export class UIModeView extends ItemView {
     const id = entry.id;
     const cwd = entry.cwd;
 
-    // If the session has ended (idle reattach, not mid-conversation switch),
-    // reset the client so the first message starts a fresh session instead of
-    // resuming old conversation history as phantom user messages.
-    if (!entry.client.running) {
-      entry.client.reset();
-    }
-
-    // Create fresh callbacks and reattach
+    // Rebind callbacks without resetting session state
     const callbacks = this.createTabCallbacks(id);
     entry.client.reattach(callbacks);
 
     // Build DOM
     const tab = this.buildTab(id, cwd, entry.client);
 
-    // Only restore saved content for still-running sessions.
-    // For reset sessions, start clean so old phantom messages don't appear.
-    const saved = savedTabsContent.get(id);
-    if (saved && entry.client.running) {
-      tab.messagesEl.innerHTML = saved.messagesHtml;
-      if (this.inputManager) this.inputManager.inputElement.value = saved.inputValue;
-      scrollToBottom(tab.messagesEl);
-    } else if (saved && !entry.client.running) {
-      // Old session was reset — clear saved content to prevent phantom messages
-      savedTabsContent.delete(id);
+    // Restore conversation history from SDK persistence
+    if (entry.sessionId) {
+      this.restoreSessionMessages(tab, cwd, entry.sessionId).then(() => {
+        scrollToBottom(tab.messagesEl);
+      }).catch((err) => {
+        console.error("[ui-mode] reattach restore error:", err);
+        addSystemMessage(tab.messagesEl, "会话已恢复");
+      });
     } else {
       addSystemMessage(tab.messagesEl, "会话已恢复");
     }
 
-    // Already connected session — enable send button and update status
     this.inputManager?.setSendEnabled(true);
-    if (entry.client.running) {
-      this.topBarSignalDotEl?.addClass("connected");
-    }
 
     this.tabs.push(tab);
     this.switchToUITab(id);
