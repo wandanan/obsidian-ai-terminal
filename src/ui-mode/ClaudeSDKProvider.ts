@@ -335,6 +335,8 @@ export class ClaudeSDKProvider {
       this.queryHandle = null;
     }
     this.isRunning = false;
+    this._stopMessageConsumer();
+    this._pendingMessages.length = 0;
   }
 
   /** Set the session ID without starting a query (for history restore). */
@@ -445,28 +447,90 @@ export class ClaudeSDKProvider {
 
   // ─── Internal ───
 
+  // ── Message queue: decouples SDK delivery from UI processing ──
+  private _pendingMessages: SDKMessage[] = [];
+  private _consumerRafId = 0;
+
+  /**
+   * Producer: reads messages from the SDK AsyncIterable and pushes them
+   * into a queue. Yields after EVERY message so the SDK's internal I/O
+   * and JSON parsing never starve the browser's event loop.
+   */
   private async runLoop(): Promise<void> {
     if (!this.queryHandle) return;
-    let lastYield = performance.now();
+
+    // Start the rAF-based consumer (time-sliced, 6ms/frame budget)
+    this._startMessageConsumer();
+
     for await (const msg of this.queryHandle) {
-      const t0 = performance.now();
-      this.dispatchMessage(msg);
-      const elapsed = performance.now() - t0;
-      if (elapsed > 8) {
-        console.warn(`[sdk-provider] HEAVY msg type="${msg.type}" subtype="${(msg as any).subtype || '-'}" elapsed=${elapsed.toFixed(1)}ms`);
-      }
-      // Time-based yield: let the browser paint/process input every ~16ms.
-      // During normal streaming (fast messages) we process many before yielding.
-      // During heavy bursts (tool results, large events) we yield more often.
-      const now = performance.now();
-      if (now - lastYield > 16) {
-        lastYield = now;
-        await new Promise(resolve => setTimeout(resolve, 0));
-      }
+      this._pendingMessages.push(msg);
+      // Yield after every single message. This keeps the event loop free
+      // for paints, input, and Obsidian's own work. The cost is one
+      // setTimeout per message, which for streaming (10-50 msgs/s) is
+      // negligible overhead.
+      await new Promise(resolve => setTimeout(resolve, 0));
     }
-    console.log("[sdk-provider] query loop ended");
+
+    // Producer done — let consumer drain remaining messages
+    console.log("[sdk-provider] query loop ended, draining remaining messages");
     this.isRunning = false;
-    this.callbacks?.onExit?.(0);
+    // Consumer will auto-stop when isRunning=false AND queue is empty
+    // But we want to ensure the exit callback fires AFTER drain completes
+    this._drainRemainingAndExit();
+  }
+
+  /** Start the rAF-based message consumer with 6ms-per-frame budget. */
+  private _startMessageConsumer(): void {
+    const consume = () => {
+      const deadline = performance.now() + 6;
+      while (this._pendingMessages.length > 0) {
+        if (performance.now() > deadline) {
+          this._consumerRafId = requestAnimationFrame(consume);
+          return;
+        }
+        const msg = this._pendingMessages.shift()!;
+        try {
+          this.dispatchMessage(msg);
+        } catch (err) {
+          console.error("[sdk-provider] dispatch error:", err);
+        }
+      }
+      // Queue empty — if producer is still running, keep polling
+      if (this.isRunning) {
+        this._consumerRafId = requestAnimationFrame(consume);
+      }
+      // When isRunning=false, consumer stops (exit handled by _drainRemainingAndExit)
+    };
+    this._consumerRafId = requestAnimationFrame(consume);
+  }
+
+  /** Drain remaining messages after producer stops, then fire onExit. */
+  private _drainRemainingAndExit(): void {
+    this._stopMessageConsumer(); // Stop regular consumer to avoid overlap
+    const drain = () => {
+      const deadline = performance.now() + 6;
+      while (this._pendingMessages.length > 0) {
+        if (performance.now() > deadline) {
+          requestAnimationFrame(drain);
+          return;
+        }
+        const msg = this._pendingMessages.shift()!;
+        try {
+          this.dispatchMessage(msg);
+        } catch (err) {
+          console.error("[sdk-provider] drain error:", err);
+        }
+      }
+      this.callbacks?.onExit?.(0);
+    };
+    requestAnimationFrame(drain);
+  }
+
+  private _stopMessageConsumer(): void {
+    if (this._consumerRafId) {
+      cancelAnimationFrame(this._consumerRafId);
+      this._consumerRafId = 0;
+    }
   }
 
   private async handleCanUseTool(

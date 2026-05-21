@@ -27,7 +27,6 @@ import {
   addSystemMessage,
   startAITurn,
   renderThinking,
-  renderToolCall,
   renderContent,
   finalizeAITurn,
   showWaitingIndicator,
@@ -38,19 +37,15 @@ import {
   createApprovalButtons,
   setCardStatus,
   disableApprovalButtons,
-  svgLoader,
-  svgCheckCircle,
-  svgXCircle,
-  svgRefreshCw,
   summarizeToolInputCompact,
   renderStatusWord,
   setThinkingActive,
   setThinkingScrollable,
   type TurnSlots,
 } from "./ui-components";
-import { escapeHtml, renderMarkdown } from "./ui-markdown";
+import { renderMarkdown, renderMarkdownChunked } from "./ui-markdown";
 import { SessionRegistry } from "../core/session-registry";
-import type { UISessionEntry } from "../core/session-registry";
+import type { UISessionEntry, SessionMeta } from "../core/session-registry";
 import { InputManager } from "./input/InputManager";
 import { SkillsPanel } from "./capabilities/SkillsPanel";
 import { WorkflowsPanel, DEFAULT_WORKFLOWS } from "./capabilities/WorkflowsPanel";
@@ -210,7 +205,6 @@ const TAB_BAR_CSS = `
   width: 100px;
   font-family: inherit;
 }
-
 `;
 
 // ── UIModeView ──
@@ -337,19 +331,33 @@ export class UIModeView extends ItemView {
     // Check registry for detach-and-reattach scenarios (e.g., CLI → UI switch)
     // Also handles plugin restart — restoredMetas from settings recreated here.
     const uiMetas = this.registry.list("ui");
+    // Separate active (detached) sessions from cold-storage metas
+    const activeMetas: SessionMeta[] = [];
+    const coldMetas: SessionMeta[] = [];
     for (const meta of uiMetas) {
-      const existing = this.registry.getEntry<UISessionEntry>(meta.id);
-      if (existing) {
-        this.reattachUITab(existing);
-      } else {
-        // Meta from settings (no active SDK client) — create one
-        const callbacks = this.createTabCallbacks(meta.id);
-        const entry = this.registry.createUI(meta.id, meta.cwd, this.options.pluginDir, callbacks, this.options.permissionMode, this.activeModelConfig ?? undefined, this.skillManager?.getEnabledNames());
-        if (this.options.systemRules) entry.client.setSystemRules(this.options.systemRules);
-        if (meta.sessionId) entry.client.setSessionId(meta.sessionId);
-        this.reattachUITab(entry);
+      if (this.registry.getEntry<UISessionEntry>(meta.id)) {
+        activeMetas.push(meta);
+      } else if (meta.sessionId) {
+        coldMetas.push(meta);
       }
     }
+    // Always reattach active detached sessions
+    for (const meta of activeMetas) {
+      const entry = this.registry.getEntry<UISessionEntry>(meta.id);
+      if (entry) this.reattachUITab(entry);
+    }
+    // Restore at most 3 most recent cold-storage tabs
+    coldMetas.sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+    for (const meta of coldMetas.slice(0, 3)) {
+      const callbacks = this.createTabCallbacks(meta.id);
+      const entry = this.registry.createUI(meta.id, meta.cwd, this.options.pluginDir, callbacks, this.options.permissionMode, this.activeModelConfig ?? undefined, this.skillManager?.getEnabledNames());
+      if (this.options.systemRules) entry.client.setSystemRules(this.options.systemRules);
+      entry.client.setSessionId(meta.sessionId!);
+      this.registry.updateUISessionId(meta.id, meta.sessionId!);
+      this.reattachUITab(entry);
+    }
+    // All restored metas are now active sessions — clear to prevent zombie re-persistence
+    this.registry.clearRestoredMetas();
 
     // Sync tabCounter past any reattached tab IDs
     for (const tab of this.tabs) {
@@ -940,12 +948,14 @@ export class UIModeView extends ItemView {
         // Load past messages as static HTML — no SDK query, no AI generation
         this.restoreSessionMessages(tab, cwd, resumeSessionId).then(() => {
           entry.client.setSessionId(resumeSessionId);
+          this.registry.updateUISessionId(id, resumeSessionId);
           this.inputManager?.setSendEnabled(true);
           scrollToBottom(tab.messagesEl);
         }).catch((err) => {
           console.error("[ui-mode] restoreSessionMessages error:", err);
           addSystemMessage(tab.messagesEl, "恢复会话消息失败，但仍可继续对话");
           entry.client.setSessionId(resumeSessionId);
+          this.registry.updateUISessionId(id, resumeSessionId);
           this.inputManager?.setSendEnabled(true);
         });
       } else {
@@ -983,7 +993,14 @@ export class UIModeView extends ItemView {
         const content = this.extractMessageContent(msg.message);
         if (content) {
           const turnEl = tab.messagesEl.createDiv({ cls: "ui-ai-turn" });
-          turnEl.createDiv({ cls: "ui-comp ui-comp-content", text: "" }).innerHTML = renderMarkdown(content);
+          const contentDiv = turnEl.createDiv({ cls: "ui-comp ui-comp-content", text: "" });
+          if (content.length < 20000) {
+            contentDiv.innerHTML = renderMarkdown(content);
+          } else {
+            renderMarkdownChunked(content, (html) => {
+              if (contentDiv.isConnected) contentDiv.innerHTML = html;
+            });
+          }
         }
       }
     }
@@ -1019,6 +1036,10 @@ export class UIModeView extends ItemView {
 
   private reattachUITab(entry: UISessionEntry): string {
     const id = entry.id;
+
+    // Prevent duplicate tab DOM entries (e.g., onOpen called twice)
+    if (this.tabs.some(t => t.id === id)) return id;
+
     const cwd = entry.cwd;
 
     // Rebind callbacks without resetting session state
@@ -1027,6 +1048,8 @@ export class UIModeView extends ItemView {
 
     // Build DOM
     const tab = this.buildTab(id, cwd, entry.client);
+    tab.title = this.folderName(cwd);
+    tab.tabBtnEl.querySelector(".ui-mode-tab-label")!.textContent = tab.title;
 
     // Restore conversation history from SDK persistence
     if (entry.sessionId) {
@@ -1279,7 +1302,7 @@ export class UIModeView extends ItemView {
     const e = event.event;
     switch (e.type) {
       case "message_start": {
-        this.renderScheduler.cancelFlush(tabId);
+        this.renderScheduler.cancelAll(tabId);
         removeWaitingIndicator(tab.messagesEl);
         tab.streamingState = {
           textContent: "",
@@ -1335,11 +1358,10 @@ export class UIModeView extends ItemView {
             scrollToBottom(tab.messagesEl);
           } else if (delta.type === "input_json_delta") {
             tab.streamingState.toolInput += delta.partial_json;
-            const chainEl = tab.turnSlots?.chainEl;
-            if (chainEl) {
-              const rowRef = { el: tab.currentToolRowEl };
-              renderToolCall(chainEl, tab.streamingState.toolName, tab.streamingState.toolInput, rowRef);
-              tab.currentToolRowEl = rowRef.el;
+            // Defer DOM creation (renderToolCallNow) to rAF via scheduler.
+            // Only the string is updated synchronously in the hot path.
+            if (tab.turnSlots?.chainEl) {
+              this.renderScheduler.scheduleToolCallFlush(tab.id);
             }
             scrollToBottom(tab.messagesEl);
           }
@@ -1357,9 +1379,8 @@ export class UIModeView extends ItemView {
         if (msgDelta.delta && "stop_reason" in msgDelta.delta) {
           const stopReason = msgDelta.delta.stop_reason;
           if (stopReason === "tool_use" && tab.currentToolRowEl) {
-            const status = tab.currentToolRowEl.querySelector(".ui-tool-status");
-            if (status)
-              status.innerHTML = `<span class="ui-status-running">${svgLoader()}</span>`;
+            // Defer status dot DOM update to rAF
+            this.renderScheduler.scheduleToolStatusFlush(tab.id);
             scrollToBottom(tab.messagesEl);
           }
         }
@@ -1436,22 +1457,9 @@ export class UIModeView extends ItemView {
       if (item.type === "tool_result") {
         if (item.is_error && isPermissionError(item.content)) continue;
 
-        if (tab.currentToolRowEl) {
-          tab.currentToolRowEl.removeClass("processing");
-          if (item.is_error) {
-            tab.currentToolRowEl.addClass("error");
-          } else {
-            tab.currentToolRowEl.addClass("success");
-          }
-          const status = tab.currentToolRowEl.querySelector(".ui-tool-status");
-          if (status) {
-            if (item.is_error) {
-              status.innerHTML = `<span class="ui-status-error">${svgXCircle()}</span>`;
-            } else {
-              status.innerHTML = `<span class="ui-status-done">${svgCheckCircle()}</span>`;
-            }
-          }
-        }
+        // Defer ALL DOM mutations to rAF via the scheduler.
+        // The toolName is resolved from the currentToolRowEl's data attribute at flush time.
+        const toolName = tab.currentToolRowEl?.getAttribute("data-tool-name") || "";
 
         const fileResult = (
           event as unknown as {
@@ -1460,11 +1468,13 @@ export class UIModeView extends ItemView {
             };
           }
         ).tool_use_result?.file;
-        if (fileResult && tab.currentTurnEl) {
-          const fileName = fileResult.filePath.split(/[/\\]/).pop() || fileResult.filePath;
-          const summary = tab.currentTurnEl.createDiv({ cls: "ui-tool-summary" });
-          summary.innerHTML = `<span class="ui-tool-summary-name">${escapeHtml(fileName)}</span> <span class="ui-tool-summary-meta">${fileResult.numLines} lines</span>`;
-        }
+
+        this.renderScheduler.scheduleToolResultFlush(tabId, {
+          toolName,
+          isError: !!item.is_error,
+          fileName: fileResult ? (fileResult.filePath.split(/[/\\]/).pop() || fileResult.filePath) : undefined,
+          numLines: fileResult?.numLines || 0,
+        });
       }
     }
     scrollToBottom(tab.messagesEl);

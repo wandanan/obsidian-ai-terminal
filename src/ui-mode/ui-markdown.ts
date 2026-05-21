@@ -112,6 +112,128 @@ export function renderMarkdown(text: string): string {
   return html;
 }
 
+// ── Chunked rendering for large content ──
+// Large markdown (>=20KB) is rendered in slices across rAF frames so no
+// single frame is blocked for more than ~4ms.
+
+const CHUNKED_THRESHOLD = 20000; // chars
+const CHUNK_SLICE_MS = 4;        // max ms per rAF slice
+
+/**
+ * Render markdown without blocking the main thread for large texts.
+ * For texts under 20KB, the callback is invoked synchronously.
+ * For larger texts, rendering is split across rAF frames.
+ */
+export function renderMarkdownChunked(
+  text: string,
+  callback: (html: string) => void
+): void {
+  if (text.length < CHUNKED_THRESHOLD) {
+    callback(renderMarkdown(text));
+    return;
+  }
+
+  // Phase 1 (sync): extract code blocks + escape HTML.
+  // This must run on the full text to correctly identify code fences.
+  const codeBlocks: { placeholder: string; html: string }[] = [];
+  let codeIndex = 0;
+  let html = text.replace(/```(\w*)\n([\s\S]*?)```/g, (_match, lang, code) => {
+    const placeholder = `__CODE_BLOCK_${codeIndex++}__`;
+    const escapedCode = escapeHtml(code);
+    const copyBtn = `<button class="md-code-copy">复制</button>`;
+    codeBlocks.push({
+      placeholder,
+      html: `<div class="md-code-block"><div class="md-code-header"><span class="md-code-lang">${lang || "code"}</span>${copyBtn}</div><pre><code>${escapedCode}</code></pre></div>`,
+    });
+    return placeholder;
+  });
+  html = escapeHtml(html);
+
+  // Phase 2 (chunked): split into lines, process in slices.
+  const lines = html.split("\n");
+  const CHUNK_LINES = 250;
+  const chunks: string[][] = [];
+  for (let i = 0; i < lines.length; i += CHUNK_LINES) {
+    chunks.push(lines.slice(i, i + CHUNK_LINES));
+  }
+
+  let result = "";
+  let chunkIdx = 0;
+
+  function processSlice(): void {
+    const deadline = performance.now() + CHUNK_SLICE_MS;
+    while (chunkIdx < chunks.length) {
+      const chunkText = chunks[chunkIdx].join("\n");
+
+      // Apply per-line formatting to this chunk
+      let formatted = chunkText;
+
+      // Tables
+      formatted = renderTables(formatted);
+
+      // Blockquotes
+      formatted = formatted.replace(/^&gt; (.+)$/gm, '<blockquote class="md-blockquote">$1</blockquote>');
+
+      // Inline code
+      formatted = formatted.replace(/`([^`]+)`/g, '<code class="md-inline-code">$1</code>');
+
+      // Headings
+      formatted = formatted.replace(/^#### (.+)$/gm, '<div class="md-h4">$1</div>');
+      formatted = formatted.replace(/^### (.+)$/gm, '<div class="md-h3">$1</div>');
+      formatted = formatted.replace(/^## (.+)$/gm, '<div class="md-h2">$1</div>');
+      formatted = formatted.replace(/^# (.+)$/gm, '<div class="md-h1">$1</div>');
+
+      // Bold / italic
+      formatted = formatted.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+      formatted = formatted.replace(/\*(.+?)\*/g, '<em>$1</em>');
+
+      // Links
+      formatted = formatted.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener" class="md-link">$1</a>');
+
+      // Task lists
+      formatted = formatted.replace(/^(\s*)[-*·•] \[ \] (.+)$/gm, '<div class="md-list-item"><span class="md-task-box"></span> $2</div>');
+      formatted = formatted.replace(/^(\s*)[-*·•] \[x\] (.+)$/gm, '<div class="md-list-item"><span class="md-task-box md-task-checked"></span> $2</div>');
+
+      // Unordered lists
+      formatted = formatted.replace(/^(\s*)[-*·•]\s+(.+)$/gm, '<div class="md-list-item"><span class="md-list-bullet">&#8226;</span> $2</div>');
+
+      // Ordered lists
+      formatted = formatted.replace(/^(\s*)(\d+)\. (.+)$/gm, '<div class="md-list-item"><span class="md-list-num">$2.</span> $3</div>');
+
+      // Horizontal rules
+      formatted = formatted.replace(/^---+/gm, '<div class="md-hr"></div>');
+
+      result += formatted;
+      chunkIdx++;
+
+      if (performance.now() > deadline && chunkIdx < chunks.length) {
+        requestAnimationFrame(processSlice);
+        return;
+      }
+    }
+
+    // All chunks done — finalize
+    // Compress adjacent list item gaps (may span chunk boundaries)
+    result = result.replace(/(<div class="md-list-item">[\s\S]*?<\/div>)\n\n+(?=<div class="md-list-item">)/g, '$1');
+
+    // Newlines
+    result = result.replace(/\n/g, '<br>');
+    result = result.replace(/(?:<br>){2,}/g, '<div class="md-para-gap"></div>');
+
+    // Clean up </div><br>
+    result = result.replace(/<\/div><br>/g, '</div>');
+
+    // Restore code blocks
+    for (const { placeholder, html: blockHtml } of codeBlocks) {
+      result = result.replace(placeholder, blockHtml);
+    }
+
+    callback(result);
+  }
+
+  requestAnimationFrame(processSlice);
+}
+
 /** 绑定代码块复制按钮点击事件 */
 export function bindCodeCopyButtons(container: HTMLElement): void {
   container.querySelectorAll(".md-code-copy").forEach((btn) => {

@@ -231,6 +231,7 @@ export class SessionRegistry {
     }
 
     this.detachedIds.delete(id);
+    this.restoredMetas = this.restoredMetas.filter(m => m.id !== id);
 
     if (this.lastActiveTerminalId === id) {
       this.lastActiveTerminalId = null;
@@ -284,6 +285,7 @@ export class SessionRegistry {
     for (const meta of this.restoredMetas) {
       if (activeIds.has(meta.id)) continue;
       if (!type || meta.type === type) {
+        activeIds.add(meta.id);
         result.push(meta);
       }
     }
@@ -308,6 +310,7 @@ export class SessionRegistry {
     entry.sessionId = sessionId;
     entry.lastActivityAt = Date.now();
     this.lastActiveUIId = id;
+    this.onChange?.();
   }
 
   /** Export serializable metadata list (for writing to data.json). */
@@ -317,7 +320,19 @@ export class SessionRegistry {
 
   /** Restore metadata from persistent storage. Entries will have no session instances. */
   importMetaList(meta: SessionMeta[]): void {
-    this.restoredMetas = meta.slice();
+    const seen = new Set<string>();
+    this.restoredMetas = [];
+    for (const m of meta) {
+      if (!seen.has(m.id)) {
+        seen.add(m.id);
+        this.restoredMetas.push(m);
+      }
+    }
+  }
+
+  /** Clear restored metas after onOpen() has consumed them into active sessions. */
+  clearRestoredMetas(): void {
+    this.restoredMetas = [];
   }
 
   /** Set the maximum number of concurrent sessions per type. */

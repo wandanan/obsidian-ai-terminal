@@ -1,7 +1,7 @@
 // ui-components.ts — DOM 组件渲染辅助函数
 
 import { getToolIcon } from "./ui-icons";
-import { renderMarkdown, escapeHtml, bindCodeCopyButtons } from "./ui-markdown";
+import { renderMarkdown, renderMarkdownChunked, escapeHtml, bindCodeCopyButtons } from "./ui-markdown";
 import type { DeniedToolCall } from "./claude-types";
 
 // ─── Tool input summarization ───
@@ -307,7 +307,7 @@ function createConnector(container: HTMLElement): void {
 // O(1) 工具名 → 节点映射，避免每 delta 扫描子节点
 const _toolNodeMap = new WeakMap<HTMLElement, Map<string, HTMLElement>>();
 
-export function renderToolCall(
+export function renderToolCallNow(
   chainEl: HTMLElement,
   toolName: string,
   _partialInput: string,
@@ -350,10 +350,20 @@ export function renderContent(compRef: { el: HTMLElement | null }, turnEl: HTMLE
     compRef.el = turnEl.createDiv({ cls: "ui-comp ui-comp-content" });
   }
 
-  compRef.el.innerHTML = renderMarkdown(text);
-
-  // 绑定代码块复制按钮（每次 innerHTML 覆盖后重新绑定）
-  bindCodeCopyButtons(compRef.el);
+  if (text.length < 20000) {
+    // Small text: synchronous rendering is fast enough (<~3ms)
+    compRef.el.innerHTML = renderMarkdown(text);
+    bindCodeCopyButtons(compRef.el);
+  } else {
+    // Large text: chunked rendering across rAF frames to avoid jank
+    const targetEl = compRef.el;
+    renderMarkdownChunked(text, (html) => {
+      if (targetEl.isConnected) {
+        targetEl.innerHTML = html;
+        bindCodeCopyButtons(targetEl);
+      }
+    });
+  }
 }
 
 export function finalizeAITurn(turnEl: HTMLElement | null): void {
