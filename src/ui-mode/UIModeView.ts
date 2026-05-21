@@ -7,16 +7,17 @@ import { isPermissionError } from "../utils";
 import { ClaudeSDKProvider } from "./ClaudeSDKProvider";
 import { getSessionMessages } from "@anthropic-ai/claude-agent-sdk";
 import { DirSuggestModal } from "../terminal/dir-suggest-modal";
-import type {
-  StreamEvent,
-  AssistantEvent,
-  ResultEvent,
-  SystemInitEvent,
-  ToolResultEvent,
-  DeniedToolCall,
-  FileMention,
-  CompactBoundaryEvent,
-  StatusEvent,
+import {
+  STREAM_EVENT,
+  type StreamEvent,
+  type AssistantEvent,
+  type ResultEvent,
+  type SystemInitEvent,
+  type ToolResultEvent,
+  type DeniedToolCall,
+  type FileMention,
+  type CompactBoundaryEvent,
+  type StatusEvent,
 } from "./claude-types";
 import { loadStyles } from "./ui-styles";
 import { loadThemeTokens } from "./theme/tokens";
@@ -1299,123 +1300,115 @@ export class UIModeView extends ItemView {
     const tab = this.getTab(tabId);
     if (!tab) return;
 
-    const e = event.event;
-    switch (e.type) {
-      case "message_start": {
-        this.renderScheduler.cancelAll(tabId);
-        removeWaitingIndicator(tab.messagesEl);
-        tab.streamingState = {
-          textContent: "",
-          thinkingContent: "",
-          currentBlockIndex: -1,
-          currentBlockType: null,
-          toolName: "",
-          toolInput: "",
-        };
-        if (!tab.turnActive) {
-          tab.turnActive = true;
-          tab.turnSlots = { chainEl: null, statusEl: null, thinkingBodyEl: null };
-          tab.currentTurnEl = startAITurn(tab.messagesEl, this.options.toolName, tab.turnSlots);
-          tab.compContentRef.el = null;
-          tab.currentToolRowEl = null;
-        } else {
-          // Agentic loop: 保留思考内容，只重置内容引用
-          tab.compContentRef.el = null;
-        }
-        setThinkingScrollable(tab.turnSlots?.thinkingBodyEl ?? null, false);
-        startStatusTracking(tab);
-        break;
-      }
-      case "content_block_start": {
-        if (!tab.streamingState) break;
-        tab.streamingState.currentBlockIndex = e.index;
-        const block = e.content_block;
-        if ("type" in block) {
-          tab.streamingState.currentBlockType =
-            block.type as StreamingState["currentBlockType"];
-          if (block.type === "tool_use") {
-            tab.streamingState.toolName = (block as { name: string }).name;
-            tab.streamingState.toolInput = "";
-          }
-        }
-        break;
-      }
-      case "content_block_delta": {
-        if (!tab.streamingState) break;
-        const delta = e.delta;
-        if ("type" in delta) {
-          if (delta.type === "text_delta") {
-            tab.streamingState.textContent += delta.text;
-            this.renderScheduler.scheduleFlush(tab.id);
-            tab.isThinking = false;
-            scrollToBottom(tab.messagesEl);
-          } else if (delta.type === "thinking_delta") {
-            tab.streamingState.thinkingContent += delta.thinking;
-            const bodyEl = tab.turnSlots?.thinkingBodyEl ?? null;
-            setThinkingActive(bodyEl, true);
-            this.renderScheduler.scheduleFlush(tab.id);
-            tab.isThinking = true;
-            scrollToBottom(tab.messagesEl);
-          } else if (delta.type === "input_json_delta") {
-            tab.streamingState.toolInput += delta.partial_json;
-            // Defer DOM creation (renderToolCallNow) to rAF via scheduler.
-            // Only the string is updated synchronously in the hot path.
-            if (tab.turnSlots?.chainEl) {
-              this.renderScheduler.scheduleToolCallFlush(tab.id);
-            }
-            scrollToBottom(tab.messagesEl);
-          }
-        }
-        break;
-      }
-      case "content_block_stop": {
-        break;
-      }
-      case "message_delta": {
-        const msgDelta = e as unknown as {
-          delta: { stop_reason: string };
-          usage: Record<string, unknown>;
-        };
-        if (msgDelta.delta && "stop_reason" in msgDelta.delta) {
-          const stopReason = msgDelta.delta.stop_reason;
-          if (stopReason === "tool_use" && tab.currentToolRowEl) {
-            // Defer status dot DOM update to rAF
-            this.renderScheduler.scheduleToolStatusFlush(tab.id);
-            scrollToBottom(tab.messagesEl);
-          }
-        }
-        if (
-          msgDelta.usage &&
-          typeof msgDelta.usage.output_tokens === "number"
-        ) {
-          tab.currentOutputTokens = msgDelta.usage.output_tokens;
-          updateStatusBar(tab);
-        }
-        break;
-      }
-      case "message_stop": {
-        // 保留 spinner + 计时器持续运行
-        setThinkingActive(tab.turnSlots?.thinkingBodyEl ?? null, false);
-        // Defer final content render out of the for-await critical path
-        // so the event loop can process paints/input between messages.
-        const finalText = tab.streamingState?.textContent;
-        const finalThinking = tab.streamingState?.thinkingContent;
-        tab.streamingState = null;
-        if (finalText || finalThinking) {
-          const thinkingBody = tab.turnSlots?.thinkingBodyEl ?? null;
-          setTimeout(() => {
-            if (!tab.currentTurnEl) return;
-            if (finalThinking) {
-              renderThinking(tab.currentTurnEl!, thinkingBody, finalThinking);
-            }
-            if (finalText) {
-              renderContent(tab.compContentRef, tab.currentTurnEl!, finalText);
-            }
-          }, 0);
-        }
-        break;
+    switch (event.event.type) {
+      case STREAM_EVENT.MESSAGE_START:       this._handleMessageStart(tab); break;
+      case STREAM_EVENT.CONTENT_BLOCK_START: this._handleContentBlockStart(tab, event.event); break;
+      case STREAM_EVENT.CONTENT_BLOCK_DELTA: this._handleContentBlockDelta(tab, event.event); break;
+      case STREAM_EVENT.CONTENT_BLOCK_STOP:  break;
+      case STREAM_EVENT.MESSAGE_DELTA:       this._handleMessageDelta(tab, event.event); break;
+      case STREAM_EVENT.MESSAGE_STOP:        this._handleMessageStop(tab); break;
+    }
+  }
+
+  private _handleMessageStart(tab: UITab): void {
+    this.renderScheduler.cancelAll(tab.id);
+    removeWaitingIndicator(tab.messagesEl);
+    tab.streamingState = {
+      textContent: "",
+      thinkingContent: "",
+      currentBlockIndex: -1,
+      currentBlockType: null,
+      toolName: "",
+      toolInput: "",
+    };
+    if (!tab.turnActive) {
+      tab.turnActive = true;
+      tab.turnSlots = { chainEl: null, statusEl: null, thinkingBodyEl: null };
+      tab.currentTurnEl = startAITurn(tab.messagesEl, this.options.toolName, tab.turnSlots);
+      tab.compContentRef.el = null;
+      tab.currentToolRowEl = null;
+    } else {
+      tab.compContentRef.el = null;
+    }
+    setThinkingScrollable(tab.turnSlots?.thinkingBodyEl ?? null, false);
+    startStatusTracking(tab);
+  }
+
+  private _handleContentBlockStart(
+    tab: UITab,
+    e: StreamEvent["event"] & { type: "content_block_start" }
+  ): void {
+    if (!tab.streamingState) return;
+    tab.streamingState.currentBlockIndex = e.index;
+    const block = e.content_block;
+    if ("type" in block) {
+      tab.streamingState.currentBlockType =
+        block.type as StreamingState["currentBlockType"];
+      if (block.type === "tool_use") {
+        tab.streamingState.toolName = (block as { name: string }).name;
+        tab.streamingState.toolInput = "";
       }
     }
+  }
+
+  private _handleContentBlockDelta(
+    tab: UITab,
+    e: StreamEvent["event"] & { type: "content_block_delta" }
+  ): void {
+    if (!tab.streamingState) return;
+    const delta = e.delta;
+    if (!("type" in delta)) return;
+
+    if (delta.type === "text_delta") {
+      tab.streamingState.textContent += delta.text;
+      this.renderScheduler.scheduleFlush(tab.id);
+      tab.isThinking = false;
+      scrollToBottom(tab.messagesEl);
+    } else if (delta.type === "thinking_delta") {
+      tab.streamingState.thinkingContent += delta.thinking;
+      setThinkingActive(tab.turnSlots?.thinkingBodyEl ?? null, true);
+      this.renderScheduler.scheduleFlush(tab.id);
+      tab.isThinking = true;
+      scrollToBottom(tab.messagesEl);
+    } else if (delta.type === "input_json_delta") {
+      tab.streamingState.toolInput += delta.partial_json;
+      if (tab.turnSlots?.chainEl) {
+        this.renderScheduler.scheduleToolCallFlush(tab.id);
+      }
+      scrollToBottom(tab.messagesEl);
+    }
+  }
+
+  private _handleMessageDelta(
+    tab: UITab,
+    e: StreamEvent["event"] & { type: "message_delta" }
+  ): void {
+    const msgDelta = e as unknown as {
+      delta: { stop_reason: string };
+      usage: Record<string, unknown>;
+    };
+    if (msgDelta.delta?.stop_reason === "tool_use" && tab.currentToolRowEl) {
+      this.renderScheduler.scheduleToolStatusFlush(tab.id);
+      scrollToBottom(tab.messagesEl);
+    }
+    if (msgDelta.usage && typeof msgDelta.usage.output_tokens === "number") {
+      tab.currentOutputTokens = msgDelta.usage.output_tokens;
+      updateStatusBar(tab);
+    }
+  }
+
+  private _handleMessageStop(tab: UITab): void {
+    setThinkingActive(tab.turnSlots?.thinkingBodyEl ?? null, false);
+    const finalText = tab.streamingState?.textContent;
+    const finalThinking = tab.streamingState?.thinkingContent;
+    tab.streamingState = null;
+    if (!finalText && !finalThinking) return;
+    const thinkingBody = tab.turnSlots?.thinkingBodyEl ?? null;
+    setTimeout(() => {
+      if (!tab.currentTurnEl) return;
+      if (finalThinking) renderThinking(tab.currentTurnEl!, thinkingBody, finalThinking);
+      if (finalText) renderContent(tab.compContentRef, tab.currentTurnEl!, finalText);
+    }, 0);
   }
 
   private onTabAssistant(_tabId: string, _event: AssistantEvent): void {

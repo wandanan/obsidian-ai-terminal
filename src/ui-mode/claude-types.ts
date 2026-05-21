@@ -1,5 +1,16 @@
 // claude-types.ts — Claude Code JSON 流协议的类型定义
 
+// ── Stream event type constants (single source of truth for switch cases) ──
+
+export const STREAM_EVENT = {
+  MESSAGE_START: "message_start",
+  CONTENT_BLOCK_START: "content_block_start",
+  CONTENT_BLOCK_DELTA: "content_block_delta",
+  CONTENT_BLOCK_STOP: "content_block_stop",
+  MESSAGE_DELTA: "message_delta",
+  MESSAGE_STOP: "message_stop",
+} as const;
+
 // ─── 输出事件类型（Claude Code stdout 输出的 JSON） ───
 
 export interface SystemInitEvent {
