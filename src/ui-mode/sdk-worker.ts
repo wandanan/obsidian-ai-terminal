@@ -1,26 +1,28 @@
-// sdk-worker.ts — Runs the @anthropic-ai/claude-agent-sdk query() in a Node.js
-// Worker Thread. All synchronous SDK work (child_process I/O, JSON parsing) runs
-// off the main thread. Communication is via worker_threads parentPort messages.
+// sdk-worker.ts — Runs the @anthropic-ai/claude-agent-sdk query() in a forked
+// child process. All synchronous SDK work (child_process I/O, JSON parsing) runs
+// off the main thread. Communication is via process.send / process.on('message').
 //
-// Protocol (parent → worker):
+// Protocol (parent → child):
 //   { type: "start", options, initialPrompt?, resumeSessionId? }
 //   { type: "message", content: string }
 //   { type: "approve", toolUseID: string }
 //   { type: "deny", toolUseID: string, message: string }
 //   { type: "kill" }
 //
-// Protocol (worker → parent):
+// Protocol (child → parent):
 //   { type: "message", msg: SDKMessage }
 //   { type: "permission", tool: DeniedToolCall }
 //   { type: "exit", code: number }
 //   { type: "error", message: string }
 
-import { parentPort } from "node:worker_threads";
 import {
   query,
   type SDKUserMessage,
-  type SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk";
+
+const send = (msg: unknown) => {
+  if (typeof process.send === "function") process.send(msg);
+};
 
 let aborted = false;
 let msgResolve: (() => void) | null = null;
@@ -29,7 +31,7 @@ const msgQueue: { type: "user"; message: { role: "user"; content: string }; pare
 let permResolve: ((result: { behavior: "allow" } | { behavior: "deny"; message: string }) => void) | null = null;
 let permReject: ((err: Error) => void) | null = null;
 
-parentPort!.on("message", (msg: any) => {
+process.on("message", (msg: any) => {
   switch (msg.type) {
     case "message":
       msgQueue.push({
@@ -83,7 +85,7 @@ async function handleCanUseTool(
   input: Record<string, unknown>,
   opts: { toolUseID: string; title?: string }
 ): Promise<{ behavior: "allow" } | { behavior: "deny"; message: string }> {
-  parentPort!.postMessage({
+  send({
     type: "permission",
     tool: {
       toolUseId: opts.toolUseID,
@@ -127,19 +129,21 @@ async function runQuery(startMsg: any): Promise<void> {
   try {
     for await (const msg of q) {
       if (aborted) break;
-      parentPort!.postMessage({ type: "message", msg });
+      send({ type: "message", msg });
     }
-    parentPort!.postMessage({ type: "exit", code: 0 });
+    send({ type: "exit", code: 0 });
   } catch (err: any) {
-    parentPort!.postMessage({ type: "error", message: err?.message || String(err) });
+    send({ type: "error", message: err?.message || String(err) });
   }
 }
 
-// Wait for the start command, then run
-parentPort!.once("message", (startMsg: any) => {
+// Wait for the start command
+process.on("message", function onStart(startMsg: any) {
   if (startMsg.type === "start") {
+    process.removeListener("message", onStart);
     runQuery(startMsg).catch((err: any) => {
-      parentPort!.postMessage({ type: "error", message: err?.message || String(err) });
+      send({ type: "error", message: err?.message || String(err) });
     });
   }
 });
+

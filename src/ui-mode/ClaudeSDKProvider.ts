@@ -1,12 +1,12 @@
 // ClaudeSDKProvider.ts — Agent SDK 封装层
-// Runs @anthropic-ai/claude-agent-sdk query() in a Node.js Worker Thread so
+// Runs @anthropic-ai/claude-agent-sdk query() in a forked child process so
 // the SDK's synchronous work (child_process I/O, JSON parsing of large tool
 // results) never blocks the main thread.
 //
-// Communication: parent → worker (user messages, approvals, kill)
-//                worker → parent (SDK messages, permission requests, exit)
+// Communication: parent → child (user messages, approvals, kill)
+//                child → parent (SDK messages, permission requests, exit)
 
-import { Worker } from "node:worker_threads";
+import { fork, type ChildProcess } from "node:child_process";
 import path from "node:path";
 import type {
   SystemInitEvent,
@@ -22,7 +22,7 @@ import type { ModelConfig } from "./models/ModelManager";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 
 export class ClaudeSDKProvider {
-  private worker: Worker | null = null;
+  private child: ChildProcess | null = null;
   private callbacks: ClaudeStreamCallbacks | null;
   private isRunning = false;
   private _cwd: string;
@@ -87,30 +87,32 @@ export class ClaudeSDKProvider {
   // ─── Public API ───
 
   start(initialPrompt?: string, resumeSessionId?: string): void {
-    if (this.worker) this.kill();
+    if (this.child) this.kill();
 
-    console.log("[sdk-provider] starting worker, cwd:", this._cwd,
+    console.log("[sdk-provider] starting child process, cwd:", this._cwd,
       resumeSessionId ? `resume: ${resumeSessionId}` : "fresh");
     console.log("[sdk-provider] model =", this._modelConfig?.ANTHROPIC_MODEL || "(none)");
 
     this._startMessageConsumer();
 
     const workerPath = path.join(this._pluginDir, "sdk-worker.js");
-    console.log("[sdk-provider] worker path:", workerPath);
+    console.log("[sdk-provider] child path:", workerPath);
 
     try {
-      this.worker = new Worker(workerPath, {
-        workerData: null,
+      this.child = fork(workerPath, [], {
+        cwd: this._pluginDir,
+        stdio: ["pipe", "pipe", "pipe", "ipc"],
+        env: { ...process.env },
       });
     } catch (err: any) {
-      console.error("[sdk-provider] failed to create worker:", err.message);
+      console.error("[sdk-provider] failed to fork child:", err.message);
       this.callbacks?.onError?.(err.message);
       return;
     }
 
     const self = this;
 
-    this.worker.on("message", (msg: any) => {
+    this.child.on("message", (msg: any) => {
       switch (msg.type) {
         case "message": {
           self._pendingMessages.push(msg.msg as SDKMessage);
@@ -124,49 +126,54 @@ export class ClaudeSDKProvider {
             toolInfo: tool,
             resolve: (result) => {
               if (result.behavior === "allow") {
-                self.worker!.postMessage({ type: "approve", toolUseID: tool.toolUseId });
+                self.child!.send({ type: "approve", toolUseID: tool.toolUseId });
               } else {
-                self.worker!.postMessage({ type: "deny", toolUseID: tool.toolUseId, message: result.message || "Denied" });
+                self.child!.send({ type: "deny", toolUseID: tool.toolUseId, message: result.message || "Denied" });
               }
             },
           };
           break;
         }
         case "exit": {
-          console.log("[sdk-provider] worker exit, code:", msg.code);
+          console.log("[sdk-provider] child exit, code:", msg.code);
           self.isRunning = false;
-          self.worker?.terminate().catch(() => {});
-          self.worker = null;
+          self.child?.kill();
+          self.child = null;
           self._drainRemainingAndExit();
           break;
         }
         case "error": {
-          console.error("[sdk-provider] worker error:", msg.message);
+          console.error("[sdk-provider] child error:", msg.message);
           self.callbacks?.onError?.(msg.message);
           self.isRunning = false;
-          self.worker?.terminate().catch(() => {});
-          self.worker = null;
+          self.child?.kill();
+          self.child = null;
           self._drainRemainingAndExit();
           break;
         }
       }
     });
 
-    this.worker.on("error", (err: Error) => {
-      console.error("[sdk-provider] worker error event:", err.message);
+    this.child.on("error", (err: Error) => {
+      console.error("[sdk-provider] child error event:", err.message);
       self.callbacks?.onError?.(err.message);
       self.isRunning = false;
-      self.worker?.terminate().catch(() => {});
-      self.worker = null;
+      self.child?.kill();
+      self.child = null;
     });
 
-    this.worker.on("exit", (code: number) => {
-      console.log("[sdk-provider] worker process exit:", code);
-      self.isRunning = false;
-      self.worker = null;
+    this.child.on("exit", (code: number) => {
+      console.log("[sdk-provider] child process exit:", code);
+      if (code !== 0 && self.isRunning) {
+        self.isRunning = false;
+        self.child = null;
+        self._drainRemainingAndExit();
+      }
     });
 
-    // Build options and start the worker query
+    const execPath = this.findNativeBinary();
+    if (execPath) console.log("[sdk-provider] native binary:", execPath);
+
     const options: Record<string, unknown> = {
       cwd: this._cwd,
       env: this.buildEnv(),
@@ -174,10 +181,10 @@ export class ClaudeSDKProvider {
       skills: this._enabledSkills,
       systemPrompt: this._systemRules || undefined,
       permissionMode: this._permissionMode === "auto" ? "bypassPermissions" : undefined,
-      pathToClaudeCodeExecutable: this.findNativeBinary(),
+      pathToClaudeCodeExecutable: execPath,
     };
 
-    this.worker.postMessage({
+    this.child.send({
       type: "start",
       options,
       initialPrompt,
@@ -188,13 +195,13 @@ export class ClaudeSDKProvider {
   }
 
   sendMessage(content: string): void {
-    if (!this.worker || !this.isRunning) {
+    if (!this.child || !this.isRunning) {
       console.log(`[sdk-provider] sendMessage: restarting (resume=${this._sessionId || 'fresh'})`);
       this.start(content, this._sessionId || undefined);
       return;
     }
     console.log("[sdk-provider] → worker message:", content.substring(0, 50));
-    this.worker.postMessage({ type: "message", content });
+    this.child.send({ type: "message", content });
   }
 
   resumeSession(sessionId: string): void {
@@ -202,8 +209,8 @@ export class ClaudeSDKProvider {
   }
 
   compact(): void {
-    if (!this.worker || !this.isRunning) return;
-    this.worker.postMessage({ type: "message", content: "/compact" });
+    if (!this.child || !this.isRunning) return;
+    this.child.send({ type: "message", content: "/compact" });
   }
 
   async getContextUsage(): Promise<ContextUsage | null> {
@@ -211,10 +218,10 @@ export class ClaudeSDKProvider {
   }
 
   kill(): void {
-    if (this.worker) {
-      this.worker.postMessage({ type: "kill" });
-      this.worker.terminate().catch(() => {});
-      this.worker = null;
+    if (this.child) {
+      this.child.send({ type: "kill" });
+      this.child.kill();
+      this.child = null;
     }
     this.isRunning = false;
     this._stopMessageConsumer();
