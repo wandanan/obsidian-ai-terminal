@@ -452,31 +452,54 @@ export class ClaudeSDKProvider {
   private _consumerRafId = 0;
 
   /**
-   * Producer: reads messages from the SDK AsyncIterable and pushes them
-   * into a queue. Yields after EVERY message so the SDK's internal I/O
-   * and JSON parsing never starve the browser's event loop.
+   * Producer: manually pulls messages from the SDK iterator with an explicit
+   * MessageChannel yield between pulls. Unlike setImmediate/setTimeout(0),
+   * MessageChannel posts a true macrotask that runs AFTER rAF callbacks,
+   * ensuring the consumer always gets a frame to process queued messages
+   * before the producer pulls the next one.
    */
   private async runLoop(): Promise<void> {
     if (!this.queryHandle) return;
 
-    // Start the rAF-based consumer (time-sliced, 6ms/frame budget)
     this._startMessageConsumer();
 
-    for await (const msg of this.queryHandle) {
-      this._pendingMessages.push(msg);
-      // Yield after every single message. This keeps the event loop free
-      // for paints, input, and Obsidian's own work. The cost is one
-      // setTimeout per message, which for streaming (10-50 msgs/s) is
-      // negligible overhead.
-      await new Promise(resolve => setTimeout(resolve, 0));
-    }
+    const iterator = this.queryHandle[Symbol.asyncIterator]();
+    let msgCount = 0;
+    let totalNextMs = 0;
 
-    // Producer done — let consumer drain remaining messages
-    console.log("[sdk-provider] query loop ended, draining remaining messages");
-    this.isRunning = false;
-    // Consumer will auto-stop when isRunning=false AND queue is empty
-    // But we want to ensure the exit callback fires AFTER drain completes
-    this._drainRemainingAndExit();
+    const pullNext = (): void => {
+      const t0 = performance.now();
+      iterator.next().then(({ value, done }) => {
+        const elapsed = performance.now() - t0;
+        totalNextMs += elapsed;
+        if (elapsed > 50) {
+          console.warn(`[sdk-provider] SLOW iterator.next(): ${elapsed.toFixed(0)}ms (msg #${msgCount})`);
+        }
+
+        if (done) {
+          console.log(`[sdk-provider] query loop ended (${msgCount} msgs, ${totalNextMs.toFixed(0)}ms total next() time), draining`);
+          this.isRunning = false;
+          this._drainRemainingAndExit();
+          return;
+        }
+
+        msgCount++;
+        this._pendingMessages.push(value);
+
+        // MessageChannel postMessage runs as a macrotask AFTER the browser
+        // has processed rAF callbacks and input events. This ensures the
+        // consumer (rAF-based) gets priority between iterator pulls.
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = pullNext;
+        port2.postMessage(null);
+      }).catch((err) => {
+        console.error("[sdk-provider] iterator error:", err);
+        this.isRunning = false;
+        this._drainRemainingAndExit();
+      });
+    };
+
+    pullNext();
   }
 
   /** Start the rAF-based message consumer with 6ms-per-frame budget. */
@@ -489,17 +512,20 @@ export class ClaudeSDKProvider {
           return;
         }
         const msg = this._pendingMessages.shift()!;
+        const t0 = performance.now();
         try {
           this.dispatchMessage(msg);
         } catch (err) {
           console.error("[sdk-provider] dispatch error:", err);
         }
+        const elapsed = performance.now() - t0;
+        if (elapsed > 8) {
+          console.warn(`[sdk-provider] SLOW dispatch: type="${msg.type}" elapsed=${elapsed.toFixed(1)}ms`);
+        }
       }
-      // Queue empty — if producer is still running, keep polling
       if (this.isRunning) {
         this._consumerRafId = requestAnimationFrame(consume);
       }
-      // When isRunning=false, consumer stops (exit handled by _drainRemainingAndExit)
     };
     this._consumerRafId = requestAnimationFrame(consume);
   }
