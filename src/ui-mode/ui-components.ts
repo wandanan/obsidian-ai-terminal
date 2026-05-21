@@ -261,15 +261,17 @@ export function renderThinking(
   }
 
   // 清理旧行（最多保留 60 行）
-  const allLines = canvas.querySelectorAll('.log-line');
-  while (allLines.length > 60) {
-    allLines[0].remove();
+  // NOTE: querySelectorAll returns a STATIC NodeList — its length doesn't
+  // update when elements are removed. Use a live HTMLCollection instead.
+  while (canvas.children.length > 60) {
+    canvas.firstChild?.remove();
   }
 
   // 合并极短孤行：首行 <8 字符且被第二行前缀包含时移除
-  if (allLines.length >= 2) {
-    const first = allLines[0] as HTMLElement;
-    const second = allLines[1] as HTMLElement;
+  const lines = canvas.children;
+  if (lines.length >= 2) {
+    const first = lines[0] as HTMLElement;
+    const second = lines[1] as HTMLElement;
     const ft = (first.textContent || '').trim();
     const st = (second.textContent || '').trim();
     if (ft.length < 8 && st.startsWith(ft)) {
@@ -280,8 +282,7 @@ export function renderThinking(
   // Lerp scroll target — estimate canvas height from line count
   // instead of reading offsetHeight/scrollHeight (forced reflow).
   // Slot: height 106px (CSS). Canvas: font 11px × 1.5 line-height + 30px padding.
-  const visibleLines = canvas.querySelectorAll('.log-line');
-  const canvasH = visibleLines.length * 16.5 + 30;
+  const canvasH = canvas.children.length * 16.5 + 30;
   const viewH = 106; // thinking slot CSS fixed height
   const st = _lerpState.get(canvas);
   if (st) {
