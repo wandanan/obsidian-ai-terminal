@@ -30,6 +30,7 @@ copyRootFile("manifest.json");
 copyDistFile("styles-out.css");
 fs.renameSync(path.join(pluginRoot, "styles-out.css"), path.join(pluginRoot, "styles.css"));
 copyDistFile("pty-bridge.js");
+copyDistFile("sdk-worker.js");
 copyNodeModule("node_modules/node-pty", "node_modules/node-pty");
 
 console.log(`Staged plugin at: ${pluginRoot}`);

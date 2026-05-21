@@ -8,6 +8,7 @@ const production = process.argv[2] === "production";
 fs.mkdirSync("dist", { recursive: true });
 // 构建前删除旧文件，避免 Windows 文件锁导致覆写失败
 try { fs.unlinkSync("dist/main.js"); } catch { /* 不存在则忽略 */ }
+try { fs.unlinkSync("dist/sdk-worker.js"); } catch { /* 不存在则忽略 */ }
 
 await esbuild.build({
   entryPoints: ["src/main.ts"],
@@ -68,6 +69,29 @@ await esbuild.build({
   }
   fs.writeFileSync("dist/main.js", mainJs);
 }
+
+// Build SDK Worker (Node.js Worker Thread — isolates SDK sync work off main thread)
+await esbuild.build({
+  entryPoints: ["src/ui-mode/sdk-worker.ts"],
+  bundle: true,
+  external: [
+    "node:worker_threads",
+    "node:child_process",
+    "node:fs",
+    "node:path",
+    "node:os",
+    "node:process",
+    "node:module",
+  ],
+  format: "cjs",
+  platform: "node",
+  target: "es2018",
+  supported: { "dynamic-import": false },
+  minify: production,
+  outfile: "dist/sdk-worker.js",
+  logLevel: "info",
+});
+console.log("  sdk-worker.js  built");
 
 // Copy the PTY bridge script to dist
 fs.copyFileSync("src/pty-bridge.js", "dist/pty-bridge.js");
