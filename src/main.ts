@@ -267,7 +267,7 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
   async onunload(): Promise<void> {
     // Save current state before destroying sessions
     this.settings.openTabs = SessionRegistry.getInstance().exportMetaList()
-      .filter((m) => m.type === "ui" && m.sessionId);
+      .filter(isPersistableTab);
     await this.saveData(this.settings);
 
     SessionRegistry.getInstance().disposeAll();
@@ -287,10 +287,12 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
   }
 
   async saveSettings() {
-    // Only persist tabs that have an active conversation (sessionId !== null).
-    // Empty "New Chat" tabs are not worth restoring — onOpen() creates a fresh one if needed.
     this.settings.openTabs = SessionRegistry.getInstance().exportMetaList()
-      .filter((m) => m.type === "ui" && m.sessionId);
+      .filter(isPersistableTab);
     await this.saveData(this.settings);
   }
+}
+
+function isPersistableTab(m: { type: string; sessionId: string | null }): boolean {
+  return m.type === "ui" && m.sessionId !== null;
 }

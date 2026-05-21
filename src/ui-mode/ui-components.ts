@@ -1,7 +1,7 @@
 // ui-components.ts — DOM 组件渲染辅助函数
 
 import { getToolIcon } from "./ui-icons";
-import { renderMarkdown, renderMarkdownChunked, escapeHtml, bindCodeCopyButtons } from "./ui-markdown";
+import { renderMarkdown, renderMarkdownChunked, CHUNKED_THRESHOLD, escapeHtml, bindCodeCopyButtons } from "./ui-markdown";
 import type { DeniedToolCall } from "./claude-types";
 
 // ─── Tool input summarization ───
@@ -350,7 +350,7 @@ export function renderContent(compRef: { el: HTMLElement | null }, turnEl: HTMLE
     compRef.el = turnEl.createDiv({ cls: "ui-comp ui-comp-content" });
   }
 
-  if (text.length < 20000) {
+  if (text.length < CHUNKED_THRESHOLD) {
     // Small text: synchronous rendering is fast enough (<~3ms)
     compRef.el.innerHTML = renderMarkdown(text);
     bindCodeCopyButtons(compRef.el);

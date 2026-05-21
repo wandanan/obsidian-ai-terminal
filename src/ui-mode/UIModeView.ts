@@ -43,7 +43,7 @@ import {
   setThinkingScrollable,
   type TurnSlots,
 } from "./ui-components";
-import { renderMarkdown, renderMarkdownChunked } from "./ui-markdown";
+import { renderMarkdown, renderMarkdownChunked, CHUNKED_THRESHOLD } from "./ui-markdown";
 import { SessionRegistry } from "../core/session-registry";
 import type { UISessionEntry, SessionMeta } from "../core/session-registry";
 import { InputManager } from "./input/InputManager";
@@ -994,7 +994,7 @@ export class UIModeView extends ItemView {
         if (content) {
           const turnEl = tab.messagesEl.createDiv({ cls: "ui-ai-turn" });
           const contentDiv = turnEl.createDiv({ cls: "ui-comp ui-comp-content", text: "" });
-          if (content.length < 20000) {
+          if (content.length < CHUNKED_THRESHOLD) {
             contentDiv.innerHTML = renderMarkdown(content);
           } else {
             renderMarkdownChunked(content, (html) => {
