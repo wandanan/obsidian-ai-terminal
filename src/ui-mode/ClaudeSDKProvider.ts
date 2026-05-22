@@ -102,7 +102,7 @@ export class ClaudeSDKProvider {
       this.child = fork(workerPath, [], {
         cwd: this._pluginDir,
         stdio: ["pipe", "pipe", "pipe", "ipc"],
-        env: { ...process.env },
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
       });
     } catch (err: any) {
       console.error("[sdk-provider] failed to fork child:", err.message);
@@ -157,6 +157,10 @@ export class ClaudeSDKProvider {
           self.child?.kill();
           self.child = null;
           self._drainRemainingAndExit();
+          break;
+        }
+        default: {
+          console.log("[sdk-provider] child msg:", JSON.stringify(msg).substring(0, 200));
           break;
         }
       }
