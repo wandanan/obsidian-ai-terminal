@@ -6,7 +6,7 @@
 // Communication: parent → child (user messages, approvals, kill)
 //                child → parent (SDK messages, permission requests, exit)
 
-import { fork, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import path from "node:path";
 import type {
   SystemInitEvent,
@@ -99,10 +99,14 @@ export class ClaudeSDKProvider {
     console.log("[sdk-provider] child path:", workerPath);
 
     try {
-      this.child = fork(workerPath, [], {
+      // Use spawn("node", ...) instead of fork() because fork() resolves
+      // process.execPath to electron.exe in Electron's renderer, and
+      // ELECTRON_RUN_AS_NODE=1 is unreliable on some platforms. The pty-bridge
+      // in this project already uses spawn("node", ...) successfully.
+      this.child = spawn("node", [workerPath], {
         cwd: this._pluginDir,
         stdio: ["pipe", "pipe", "pipe", "ipc"],
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+        env: { ...process.env },
       });
     } catch (err: any) {
       console.error("[sdk-provider] failed to fork child:", err.message);
@@ -145,7 +149,8 @@ export class ClaudeSDKProvider {
         case "exit": {
           console.log("[sdk-provider] child exit, code:", msg.code);
           self.isRunning = false;
-          self.child?.kill();
+          // Don't kill here — the child is already exiting. Calling kill()
+          // could destroy a new child that sendMessage already started.
           self.child = null;
           self._drainRemainingAndExit();
           break;
@@ -154,7 +159,6 @@ export class ClaudeSDKProvider {
           console.error("[sdk-provider] child error:", msg.message);
           self.callbacks?.onError?.(msg.message);
           self.isRunning = false;
-          self.child?.kill();
           self.child = null;
           self._drainRemainingAndExit();
           break;
@@ -176,7 +180,7 @@ export class ClaudeSDKProvider {
 
     this.child.on("exit", (code: number) => {
       console.log("[sdk-provider] child process exit:", code);
-      if (code !== 0 && self.isRunning) {
+      if (self.isRunning) {
         self.isRunning = false;
         self.child = null;
         self._drainRemainingAndExit();
@@ -399,6 +403,10 @@ export class ClaudeSDKProvider {
     for (const [k, v] of Object.entries(process.env)) {
       if (v !== undefined) env[k] = v;
     }
+    // Strip ELECTRON_RUN_AS_NODE — it leaks from the Electron renderer and
+    // would cause the claude binary (which may use Electron-style packaging)
+    // to exit immediately if inherited.
+    delete env.ELECTRON_RUN_AS_NODE;
     env.LANG = env.LANG || "en_US.UTF-8";
     env.LC_ALL = env.LC_ALL || "en_US.UTF-8";
     env.LC_CTYPE = env.LC_CTYPE || "en_US.UTF-8";
