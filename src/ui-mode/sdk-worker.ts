@@ -137,13 +137,25 @@ async function runQuery(startMsg: any): Promise<void> {
   }
 }
 
-// Wait for the start command
-process.on("message", function onStart(startMsg: any) {
-  if (startMsg.type === "start") {
-    process.removeListener("message", onStart);
-    runQuery(startMsg).catch((err: any) => {
-      send({ type: "error", message: err?.message || String(err) });
-    });
-  }
+// Log startup
+console.error("[sdk-worker] started, pid=" + process.pid + ", waiting for start command");
+
+// Wait for the start command (once: auto-removes after first match)
+process.once("message", (startMsg: any) => {
+  console.error("[sdk-worker] received start command, cwd=" + (startMsg.options?.cwd || "?"));
+  runQuery(startMsg).catch((err: any) => {
+    console.error("[sdk-worker] runQuery error:", err?.message || String(err));
+    send({ type: "error", message: err?.message || String(err) });
+  });
+});
+
+// Catch uncaught errors
+process.on("uncaughtException", (err: Error) => {
+  console.error("[sdk-worker] uncaughtException:", err.message);
+  send({ type: "error", message: "uncaught: " + err.message });
+  process.exit(1);
+});
+process.on("unhandledRejection", (reason: unknown) => {
+  console.error("[sdk-worker] unhandledRejection:", String(reason));
 });
 

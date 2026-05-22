@@ -110,6 +110,14 @@ export class ClaudeSDKProvider {
       return;
     }
 
+    // Log child stderr for crash diagnostics
+    if (this.child.stderr) {
+      this.child.stderr.setEncoding("utf8");
+      this.child.stderr.on("data", (chunk: string) => {
+        console.log("[sdk-provider] child stderr:", chunk.trim());
+      });
+    }
+
     const self = this;
 
     this.child.on("message", (msg: any) => {
