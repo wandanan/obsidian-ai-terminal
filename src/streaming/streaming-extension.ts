@@ -10,17 +10,12 @@ const FLIP_CLASS  = "cm-streaming-flip";    // 大改动 (>800 chars)：替换�
 
 const MIN_INSERT_LENGTH = 20;
 const MIN_CHUNK = 5;
-const MAX_CHUNK = 25;
 
 /** Used only so update() skips re-triggering during stream-in dispatch. */
 const streamInEffect = StateEffect.define<void>();
 
 /** External trigger: stream in the entire document content (for newly created files). */
 export const triggerAnimationEffect = StateEffect.define<void>();
-
-function randomChunkSize(): number {
-	return MIN_CHUNK + Math.floor(Math.random() * (MAX_CHUNK - MIN_CHUNK + 1));
-}
 
 /** Pick animation class based on total changed character count. */
 function pickEditStyle(totalChanged: number): string {
@@ -149,18 +144,34 @@ class StreamingPluginValue {
 			}
 		}
 
-		// Split into random-sized chunks
-		const chunks: { from: number; to: number }[] = [];
+		// Split into chunks with a hard cap on decoration count
+		const maxDecorations = 120;
+		let chunkSize = MIN_CHUNK;
+		let chunks: { from: number; to: number }[] = [];
 		for (const range of merged) {
 			let pos = range.from;
 			while (pos < range.to) {
-				const size = randomChunkSize();
-				const end = Math.min(pos + size, range.to);
+				const end = Math.min(pos + chunkSize, range.to);
 				chunks.push({ from: pos, to: end });
 				pos = end;
 			}
 		}
 		if (chunks.length === 0) return;
+
+		// If too many chunks, rebuild with larger chunk size to stay within cap
+		if (chunks.length > maxDecorations) {
+			const totalRangeLen = chunks.reduce((sum, c) => sum + (c.to - c.from), 0);
+			chunkSize = Math.ceil(totalRangeLen / maxDecorations);
+			chunks = [];
+			for (const range of merged) {
+				let pos = range.from;
+				while (pos < range.to) {
+					const end = Math.min(pos + chunkSize, range.to);
+					chunks.push({ from: pos, to: end });
+					pos = end;
+				}
+			}
+		}
 
 		// Pick animation style based on change size
 		const totalChanged = chunks.reduce((sum, c) => sum + (c.to - c.from), 0);
@@ -179,8 +190,11 @@ class StreamingPluginValue {
 		this.decorations = builder.finish();
 
 		// Schedule cleanup — clear decorations after animation ends.
-		// No dispatch needed; next user event triggers natural re-render.
-		const totalMs = Math.round(chunks.length * delayMs) + 1200;
+		// Cap at 10s max to prevent decorations from lingering on huge documents.
+		const totalMs = Math.min(
+			Math.round(chunks.length * delayMs) + 1200,
+			10000
+		);
 		this.cleanupTimer = setTimeout(() => {
 			this.decorations = Decoration.none;
 		}, totalMs);

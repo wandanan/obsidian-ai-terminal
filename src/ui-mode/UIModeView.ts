@@ -917,6 +917,7 @@ export class UIModeView extends ItemView {
       isThinking: false,
       wordRotator: null,
       wordIndex: 0,
+      lastCost: "",
       tabBtnEl,
       closeBtnEl,
     };
