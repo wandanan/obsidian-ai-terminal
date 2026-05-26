@@ -115,6 +115,12 @@ export class AtFileMenu {
       ).slice(0, 100);
     }
 
+    // Auto-close if no matches — don't block Enter for unrecognized @ references
+    if (this.filteredFiles.length === 0) {
+      this.close();
+      return;
+    }
+
     // Clamp highlighted index
     if (this.highlightedIndex >= this.filteredFiles.length) {
       this.highlightedIndex = Math.max(0, this.filteredFiles.length - 1);
@@ -142,7 +148,10 @@ export class AtFileMenu {
   }
 
   selectCurrent(): FileItem | null {
-    if (!this.isOpen || this.filteredFiles.length === 0) return null;
+    if (!this.isOpen || this.filteredFiles.length === 0) {
+      this.close();
+      return null;
+    }
     const file = this.filteredFiles[this.highlightedIndex];
     if (file && this.selectCallback) {
       this.selectCallback(file);

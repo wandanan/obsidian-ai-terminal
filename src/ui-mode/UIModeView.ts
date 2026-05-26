@@ -3,6 +3,8 @@
 // Tab state is preserved across view transitions (UI ↔ CLI) via SessionRegistry.
 
 import { FileSystemAdapter, ItemView, WorkspaceLeaf, MarkdownView } from "obsidian";
+import * as fs from "fs";
+import * as path from "path";
 import { isPermissionError } from "../utils";
 import { ClaudeSDKProvider } from "./ClaudeSDKProvider";
 import { getSessionMessages } from "@anthropic-ai/claude-agent-sdk";
@@ -212,6 +214,17 @@ const TAB_BAR_CSS = `
 
 /** Build timestamp — updates on each build, used to verify code version in UI. */
 const BUILD_TS = "2026-05-19T13:15:00+08:00";
+
+// Slash commands to hide from the menu — coding-related operations
+// that are not relevant when using the AI terminal as a chat assistant.
+const HIDDEN_SLASH_COMMANDS = new Set([
+  "debug",
+  "review",
+  "init",
+  "pr-comments",
+  "add-dir",
+  "agents",
+]);
 
 export class UIModeView extends ItemView {
   private options: UIModeOptions;
@@ -980,32 +993,35 @@ export class UIModeView extends ItemView {
     const messages = await getSessionMessages(sessionId, {
       dir: cwd,
     });
+    // Render pre-compaction snapshot if available
+    const hasSnapshot = this.renderSnapshot(tab.id, tab.messagesEl);
+
     if (!messages || messages.length === 0) {
-      addSystemMessage(tab.messagesEl, "会话已恢复（无历史消息）");
+      if (!hasSnapshot) addSystemMessage(tab.messagesEl, "会话已恢复（无历史消息）");
       return;
     }
-    addSystemMessage(tab.messagesEl, `会话已恢复 · ${messages.length} 条消息`);
+    let userCount = 0, assistantCount = 0, systemCount = 0;
     for (const msg of messages) {
       if (msg.type === "user") {
         const text = typeof (msg.message as any)?.content === "string"
           ? (msg.message as any).content
           : this.extractMessageText(msg.message);
-        if (text) addUserMessage(tab.messagesEl, text);
+        if (text) { addUserMessage(tab.messagesEl, text); userCount++; }
       } else if (msg.type === "assistant") {
-        const content = this.extractMessageContent(msg.message);
-        if (content) {
-          const turnEl = tab.messagesEl.createDiv({ cls: "ui-ai-turn" });
-          const contentDiv = turnEl.createDiv({ cls: "ui-comp ui-comp-content", text: "" });
-          if (content.length < CHUNKED_THRESHOLD) {
-            contentDiv.innerHTML = renderMarkdown(content);
-          } else {
-            renderMarkdownChunked(content, (html) => {
-              if (contentDiv.isConnected) contentDiv.innerHTML = html;
-            });
-          }
+        if (this.renderAssistantBlocks(msg.message, tab.messagesEl)) {
+          assistantCount++;
         }
+      } else if (msg.type === "system") {
+        const text = this.extractMessageText(msg.message);
+        if (text) { addSystemMessage(tab.messagesEl, text); systemCount++; }
       }
     }
+    const parts: string[] = [];
+    if (userCount) parts.push(`${userCount} 条用户`);
+    if (assistantCount) parts.push(`${assistantCount} 条 AI`);
+    if (systemCount) parts.push(`${systemCount} 条系统`);
+    const summary = parts.length > 0 ? parts.join("，") : `${messages.length} 条`;
+    addSystemMessage(tab.messagesEl, `会话已恢复 · ${summary}消息`);
   }
 
   /** Extract display text from a message object. */
@@ -1022,18 +1038,97 @@ export class UIModeView extends ItemView {
     return "";
   }
 
-  /** Extract markdown-renderable content from an assistant message. */
-  private extractMessageContent(message: unknown): string {
-    if (!message || typeof message !== "object") return "";
+  /** Render an assistant message into messagesEl — text blocks only, no tool cards.
+   *  Restored view is for reading, not replaying tool calls. Returns true if rendered. */
+  private renderAssistantBlocks(message: unknown, messagesEl: HTMLElement): boolean {
+    if (!message || typeof message !== "object") return false;
     const m = message as Record<string, unknown>;
-    if (typeof m.content === "string") return m.content;
-    if (Array.isArray(m.content)) {
-      return (m.content as Array<Record<string, unknown>>)
-        .filter((b) => b.type === "text")
-        .map((b) => String(b.text || ""))
-        .join("\n\n");
+    const text = this.extractTextOnly(m.content);
+    if (!text) return false;
+
+    const turnEl = messagesEl.createDiv({ cls: "ui-ai-turn" });
+    const contentDiv = turnEl.createDiv({ cls: "ui-comp ui-comp-content", text: "" });
+    if (text.length < CHUNKED_THRESHOLD) {
+      contentDiv.innerHTML = renderMarkdown(text);
+    } else {
+      renderMarkdownChunked(text, (html) => {
+        if (contentDiv.isConnected) contentDiv.innerHTML = html;
+      });
+    }
+    return true;
+  }
+
+  /** Pull only text content from a message — strip tool_use, thinking, and XML noise. */
+  private extractTextOnly(content: unknown): string {
+    if (!content) return "";
+    // String content
+    if (typeof content === "string") return this.stripXmlNoise(content);
+    // Array of content blocks
+    if (Array.isArray(content)) {
+      const parts: string[] = [];
+      for (const block of content as Array<Record<string, unknown>>) {
+        if (block.type === "text" && typeof block.text === "string") {
+          const cleaned = this.stripXmlNoise(block.text);
+          if (cleaned) parts.push(cleaned);
+        }
+        // Skip tool_use, thinking, tool_result blocks
+      }
+      return parts.join("\n\n");
     }
     return "";
+  }
+
+  /** Strip all XML tags and JSON blobs from restored text. */
+  private stripXmlNoise(text: string): string {
+    let s = text;
+    // Remove multi-line XML blocks
+    s = s.replace(/<(\w[-\w]*)[^>]*>[\s\S]*?<\/\1>/gi, "");
+    // Remove self-closing XML tags
+    s = s.replace(/<(\w[-\w]*)[^>]*\/>/gi, "");
+    // Remove JSON code blocks (tool input/output dumps)
+    s = s.replace(/```json[\s\S]*?```/gi, "");
+    // Collapse 3+ blank lines → 2
+    s = s.replace(/\n{3,}/g, "\n\n").trim();
+    return s;
+  }
+
+  // ─── Compaction Snapshot ───
+
+  private getSnapshotDir(): string {
+    return path.join(this.options.pluginDir, "snapshots");
+  }
+
+  private saveCompactionSnapshot(tab: UITab): void {
+    try {
+      const dir = this.getSnapshotDir();
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, `${tab.id}.html`);
+      fs.writeFileSync(file, tab.messagesEl.innerHTML, "utf-8");
+    } catch (err) {
+      console.error("[ui-mode] saveCompactionSnapshot error:", err);
+    }
+  }
+
+  private renderCompactionDivider(messagesEl: HTMLElement): void {
+    const divider = messagesEl.createDiv({ cls: "ui-compaction-divider" });
+    divider.createSpan({ text: "以上对话已压缩", cls: "ui-compaction-divider-text" });
+  }
+
+  /** Returns true if a snapshot was found and rendered. */
+  private renderSnapshot(tabId: string, messagesEl: HTMLElement): boolean {
+    try {
+      const file = path.join(this.getSnapshotDir(), `${tabId}.html`);
+      if (!fs.existsSync(file)) return false;
+      const html = fs.readFileSync(file, "utf-8");
+      if (!html.trim()) return false;
+      const wrapper = messagesEl.createDiv({ cls: "ui-snapshot" });
+      wrapper.innerHTML = html;
+      this.renderCompactionDivider(messagesEl);
+      return true;
+    } catch (err) {
+      console.error("[ui-mode] renderSnapshot error:", err);
+      return false;
+    }
   }
 
   private reattachUITab(entry: UISessionEntry): string {
@@ -1280,11 +1375,13 @@ export class UIModeView extends ItemView {
     this.topBarSignalDotEl?.addClass("connected");
     this.inputManager?.setSendEnabled(true);
     tab.slashCommands = event.slash_commands ?? [];
-    // Register SDK-provided slash commands in the menu
+    // Register SDK-provided slash commands in the menu, filtering out coding-related ones
     if (event.slash_commands) {
-      const defs = event.slash_commands.map((cmd) => ({
-        id: cmd, label: cmd, description: "", category: "system" as const,
-      }));
+      const defs = event.slash_commands
+        .filter((cmd) => !HIDDEN_SLASH_COMMANDS.has(cmd))
+        .map((cmd) => ({
+          id: cmd, label: cmd, description: "", category: "system" as const,
+        }));
       this.inputManager?.registerSlashCommands(defs);
     }
     if (tab.turnCount === 0) {
@@ -1424,12 +1521,29 @@ export class UIModeView extends ItemView {
     const postK = m.post_tokens != null ? (m.post_tokens / 1000).toFixed(1) : "?";
     const trigger = m.trigger === "manual" ? "手动" : "自动";
     addSystemMessage(tab.messagesEl, `上下文压缩完成 (${trigger}) · ${preK}K → ${postK}K tokens`);
+    this.renderCompactionDivider(tab.messagesEl);
+
+    // Compaction is a terminal operation — the SDK won't send a result event,
+    // so we must reset processing state here. Otherwise isProcessing stays true
+    // forever and subsequent messages get queued but never sent.
+    removeWaitingIndicator(tab.messagesEl);
+    finalizeAITurn(tab.currentTurnEl);
+    tab.currentTurnEl = null;
+    tab.compContentRef.el = null;
+    tab.currentToolRowEl = null;
+    tab.turnSlots = null;
+    tab.isProcessing = false;
+    tab.deniedTools = [];
+    this.inputManager?.setSendEnabled(true);
+    this.inputManager?.setStopMode(false);
+    this.drainMessageQueue(tab);
   }
 
   private onTabStatus(tabId: string, event: StatusEvent): void {
     const tab = this.getTab(tabId);
     if (!tab) return;
     if (event.status === "compacting") {
+      this.saveCompactionSnapshot(tab);
       addSystemMessage(tab.messagesEl, "正在压缩上下文…");
     } else if (event.compact_result === "failed" && event.compact_error) {
       const isSummaryError = event.compact_error.includes("Failed to generate conversation summary");

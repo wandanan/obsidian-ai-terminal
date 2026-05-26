@@ -11,6 +11,9 @@ const FLIP_CLASS  = "cm-streaming-flip";    // 大改动 (>800 chars)：替换�
 const MIN_INSERT_LENGTH = 20;
 const MIN_CHUNK = 5;
 
+const SWEEP_ANIM_MS = 500;   // matches CSS animation-duration for sweep
+const SWEEP_CLEANUP_MS = SWEEP_ANIM_MS + 100;
+
 /** Used only so update() skips re-triggering during stream-in dispatch. */
 const streamInEffect = StateEffect.define<void>();
 
@@ -38,26 +41,26 @@ class StreamingPluginValue {
 	private cleanupTimer: ReturnType<typeof setTimeout> | null = null;
 	private view: EditorView;
 
-	// Stream-in state (for newly created files)
-	private isStreamingIn = false;
+	// Viewport-based sweep state (for new files)
+	private sweepPlan: { from: number; to: number }[] = [];
+	private sweepSeen = new Set<number>();
+	private activeDecorChunks = new Set<number>();
+	private sweepTimeout: ReturnType<typeof setTimeout> | null = null;
 
 	constructor(view: EditorView) {
 		this.view = view;
 	}
 
 	update(update: ViewUpdate): void {
-		// ① User text input → clear decorations and bail.
-		//    No need to run animation logic for user keystrokes.
+		// ① User text input → clear decorations and sweep state.
 		for (const tr of update.transactions) {
 			if (
 				tr.isUserEvent("input.type") ||
 				tr.isUserEvent("delete.backward") ||
 				tr.isUserEvent("delete.forward")
 			) {
-				if (this.decorations !== Decoration.none) {
-					this.clearTimers();
-					this.isStreamingIn = false;
-					this.decorations = Decoration.none;
+				if (this.decorations !== Decoration.none || this.sweepPlan.length > 0) {
+					this.clearAll();
 				}
 				return;
 			}
@@ -83,10 +86,16 @@ class StreamingPluginValue {
 		// Our own dispatch just to trigger re-render → skip
 		if (hasStreamIn) return;
 
-		// During stream-in, ignore everything
-		if (this.isStreamingIn) return;
+		// ③ Viewport changed during sweep → decorate newly visible chunks
+		if (this.sweepPlan.length > 0 && update.viewportChanged) {
+			this.applySweepToViewport();
+			return;
+		}
 
-		// ③ Normal: detect large external edits and animate changed parts
+		// During sweep, ignore other doc changes
+		if (this.sweepPlan.length > 0) return;
+
+		// ④ Normal: detect large external edits and animate changed parts
 		if (!update.transactions.length || !update.docChanged) return;
 
 		let hasLargeChange = false;
@@ -200,79 +209,133 @@ class StreamingPluginValue {
 		}, totalMs);
 	}
 
-	// ─── Stream-in for new files: Sweep (续写感) ───
+	// ─── Viewport-based Sweep for new files ───
 
 	private startStreamIn(retryCount: number): void {
 		const doc = this.view.state.doc;
 		if (doc.length === 0) {
-			// Content not loaded yet — retry up to 10 times
 			if (retryCount < 10) {
 				setTimeout(() => this.startStreamIn(retryCount + 1), 100);
 			}
 			return;
 		}
 
-		this.clearTimers();
-		this.isStreamingIn = true;
+		this.clearAll();
 
 		const fullLength = doc.length;
-
-		// Fewer, larger chunks to keep DOM lightweight (max 120 decorations)
 		const maxDecorations = 120;
 		const chunkSize = Math.max(20, Math.ceil(fullLength / maxDecorations));
 		const numChunks = Math.ceil(fullLength / chunkSize);
 
-		// Two-phase: first screen flows in, rest catches up instantly
-		const firstScreenChunks = Math.min(
-			Math.ceil(2000 / chunkSize), // ~first viewport
-			numChunks
-		);
-		const phase1Delay = 25;   // 25ms — smooth sweep
-		const phase2Delay = 2;    // 2ms — near instant
-		const phase1End = Math.round(firstScreenChunks * phase1Delay);
-
-		// Build decorations with staggered animation-delay
-		const builder = new RangeSetBuilder<Decoration>();
+		// Build plan — all chunks, only decorate when in viewport
+		this.sweepPlan = [];
 		for (let i = 0; i < numChunks; i++) {
-			const from = i * chunkSize;
-			const to = Math.min(from + chunkSize, fullLength);
-			let delay: number;
-			if (i < firstScreenChunks) {
-				delay = Math.round(i * phase1Delay);
-			} else {
-				delay = phase1End + Math.round((i - firstScreenChunks) * phase2Delay);
+			this.sweepPlan.push({
+				from: i * chunkSize,
+				to: Math.min((i + 1) * chunkSize, fullLength),
+			});
+		}
+		this.sweepSeen.clear();
+		this.activeDecorChunks.clear();
+
+		// Apply to current viewport immediately
+		this.applySweepToViewport();
+
+		// Global safety timeout — clean up after 30s even if not all scrolled
+		this.sweepTimeout = setTimeout(() => this.finishSweep(), 30_000);
+	}
+
+	private applySweepToViewport(): void {
+		if (this.sweepPlan.length === 0) return;
+
+		const viewport = this.view.viewport;
+		const docLen = this.view.state.doc.length;
+		// Small buffer above, larger below for scroll-down momentum
+		const visibleFrom = Math.max(0, viewport.from - 200);
+		const visibleTo = Math.min(docLen, viewport.to + 600);
+
+		const newChunks: number[] = [];
+		for (let i = 0; i < this.sweepPlan.length; i++) {
+			if (this.sweepSeen.has(i)) continue;
+			const chunk = this.sweepPlan[i];
+			if (chunk.to >= visibleFrom && chunk.from <= visibleTo) {
+				this.sweepSeen.add(i);
+				this.activeDecorChunks.add(i);
+				newChunks.push(i);
 			}
-			builder.add(from, to, Decoration.mark({
+		}
+
+		if (newChunks.length === 0) {
+			if (this.activeDecorChunks.size === 0 && this.sweepSeen.size >= this.sweepPlan.length) {
+				this.finishSweep();
+			}
+			return;
+		}
+
+		this.rebuildSweepDecorations();
+
+		// Schedule cleanup for this batch of new chunks
+		const batchIndices = [...newChunks];
+		setTimeout(() => {
+			for (const i of batchIndices) {
+				this.activeDecorChunks.delete(i);
+			}
+			if (this.activeDecorChunks.size === 0 && this.sweepSeen.size >= this.sweepPlan.length) {
+				this.finishSweep();
+			} else if (this.activeDecorChunks.size === 0) {
+				// All active decorations done but some chunks never seen — clear decorations
+				this.decorations = Decoration.none;
+				// Trigger re-render to remove decoration DOM
+				this.safeDispatch([streamInEffect.of(undefined)]);
+			} else {
+				this.rebuildSweepDecorations();
+			}
+		}, SWEEP_CLEANUP_MS);
+	}
+
+	private rebuildSweepDecorations(): void {
+		const builder = new RangeSetBuilder<Decoration>();
+		for (const i of this.activeDecorChunks) {
+			const chunk = this.sweepPlan[i];
+			builder.add(chunk.from, chunk.to, Decoration.mark({
 				class: SWEEP_CLASS,
-				attributes: { style: `animation-delay:${delay}ms` },
 			}));
 		}
 		this.decorations = builder.finish();
-
-		// Dispatch to trigger CM6 re-render
 		this.safeDispatch([streamInEffect.of(undefined)]);
-
-		// Schedule cleanup — clear decorations after animation ends
-		const lastDelay = numChunks <= firstScreenChunks
-			? Math.round((numChunks - 1) * phase1Delay)
-			: phase1End + Math.round((numChunks - 1 - firstScreenChunks) * phase2Delay);
-		const totalMs = lastDelay + 800;
-		this.cleanupTimer = setTimeout(() => {
-			this.isStreamingIn = false;
-			this.decorations = Decoration.none;
-		}, totalMs);
 	}
+
+	private finishSweep(): void {
+		if (this.sweepTimeout) clearTimeout(this.sweepTimeout);
+		this.sweepTimeout = null;
+		this.sweepPlan = [];
+		this.sweepSeen.clear();
+		this.activeDecorChunks.clear();
+		this.decorations = Decoration.none;
+	}
+
+	// ─── Lifecycle ───
 
 	private clearTimers(): void {
 		if (this.cleanupTimer) clearTimeout(this.cleanupTimer);
 		this.cleanupTimer = null;
 	}
 
+	private clearAll(): void {
+		this.clearTimers();
+		if (this.sweepTimeout) clearTimeout(this.sweepTimeout);
+		this.sweepTimeout = null;
+		this.sweepPlan = [];
+		this.sweepSeen.clear();
+		this.activeDecorChunks.clear();
+		this.decorations = Decoration.none;
+	}
+
 	private isDestroyed = false;
 
 	destroy(): void {
 		this.isDestroyed = true;
-		this.clearTimers();
+		this.clearAll();
 	}
 
 	private safeDispatch(effects: StateEffect<unknown>[]): void {

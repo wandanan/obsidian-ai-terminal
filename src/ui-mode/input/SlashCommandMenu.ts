@@ -6,6 +6,11 @@ import type { SlashCommandDef } from '../claude-types';
 
 const DEFAULT_SLASH_COMMANDS: SlashCommandDef[] = [
   { id: "compact", label: "compact", description: "压缩上下文，释放窗口空间", category: "system" },
+  { id: "context", label: "context", description: "查看当前上下文使用情况", category: "system" },
+  { id: "clear", label: "clear", description: "清空对话历史", category: "system" },
+  { id: "cost", label: "cost", description: "查看当前会话费用", category: "system" },
+  { id: "help", label: "help", description: "显示帮助信息", category: "system" },
+  { id: "config", label: "config", description: "配置设置", category: "system" },
 ];
 
 // ─── 内联样式（临时方案，待 C11 集成时迁移至 ui-styles.ts） ───
@@ -115,6 +120,12 @@ export class SlashCommandMenu {
       });
     }
 
+    // Auto-close if no matches — don't block Enter for unrecognized commands
+    if (this.filteredItems.length === 0) {
+      this.close();
+      return;
+    }
+
     // 重置高亮到第一项
     this.highlightedIndex = 0;
     this.render();
@@ -138,7 +149,10 @@ export class SlashCommandMenu {
 
   /** 选中当前高亮项，返回命令定义 */
   selectCurrent(): SlashCommandDef | null {
-    if (this.filteredItems.length === 0) return null;
+    if (this.filteredItems.length === 0) {
+      this.close();
+      return null;
+    }
     const cmd = this.filteredItems[this.highlightedIndex] ?? null;
     if (cmd && this.selectCallback) {
       this.selectCallback(cmd);

@@ -3,6 +3,7 @@ import { FileSystemAdapter, MarkdownView, Notice, Plugin, TFile, addIcon, Worksp
 import { assertDesktopOnly } from "./core/platform";
 import { projectDirOf } from "./utils";
 import { streamingExtension, triggerAnimationEffect } from "./streaming/streaming-extension";
+import { createImageDropExtension } from "./editor/image-drop";
 import { TERMINAL_VIEW_TYPE, TerminalView } from "./terminal/terminal-view";
 import { UIModeView } from "./ui-mode/UIModeView";
 import { UI_MODE_VIEW_TYPE } from "./ui-mode/types";
@@ -66,6 +67,9 @@ export default class EmbeddedTerminalRehearsalPlugin extends Plugin {
 
     // Register streaming text animation for AI-generated content
     this.registerEditorExtension(streamingExtension);
+
+    // Register image drag-and-drop from system file manager
+    this.registerEditorExtension(createImageDropExtension(this.app));
 
     // When a new file is created, record it so we can animate on first open
     this.registerEvent(

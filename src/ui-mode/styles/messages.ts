@@ -512,4 +512,34 @@ export const MESSAGES_CSS = `
   user-select: text;
   -webkit-user-select: text;
 }
+
+/* ─── Compaction Divider ─── */
+.ai-terminal-ui-mode .ui-compaction-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 20px 0;
+  color: var(--color-text-muted);
+  font-size: 0.75rem;
+  opacity: 0.6;
+}
+.ai-terminal-ui-mode .ui-compaction-divider::before,
+.ai-terminal-ui-mode .ui-compaction-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--color-border);
+}
+.ai-terminal-ui-mode .ui-compaction-divider-text {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* ─── Snapshot Area ─── */
+.ai-terminal-ui-mode .ui-snapshot {
+  opacity: 0.82;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
 `;
